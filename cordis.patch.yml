@@ -1,0 +1,4 @@
+# Registers the host cleanup routes and web/desktop UI for dsh-session-sweep.
+- insert:
+    - id: session-sweep
+      name: 'dsh-session-sweep'

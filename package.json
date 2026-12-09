@@ -1,0 +1,54 @@
+{
+  "name": "dsh-session-sweep",
+  "version": "0.2.4",
+  "description": "Safe, non-blocking session deletion and disk-space cleanup plugin for DeepSeek Harness — single & multi-select delete, workspace & ungrouped age cleanup, background silent queue, system Recycle Bin, and Settings storage analyzer.",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "src",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "author": "Naokoisme",
+  "homepage": "https://github.com/Naokoisme/dsh-session-sweep#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Naokoisme/dsh-session-sweep.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Naokoisme/dsh-session-sweep/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "session",
+    "cleanup",
+    "delete",
+    "recycle-bin",
+    "workspace"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT"
+}

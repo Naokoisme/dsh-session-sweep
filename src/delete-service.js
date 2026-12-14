@@ -44,6 +44,7 @@ const MAX_RETAINED_JOBS = 30
 const BUSY_RETRY_DELAYS_MS = [80, 150, 250, 400, 600, 800]
 const STOP_POLL_DELAYS_MS = [100, 200, 350, 500, 700, 900]
 const LIVE_IDLE_TIMEOUT_MS = 3000
+const CORDIS_ROOT_SYMBOL = Symbol.for('cordis.root')
 const CORDIS_EFFECT_SYMBOL = Symbol.for('cordis.effect')
 const EMPTY_INSPECT_EVENT_CAP = 8
 // Empty session logs are tiny (header + a few setup records, typically <2 KB).
@@ -322,9 +323,11 @@ function findLabeledEffectDisposer(fiber, targetLabel) {
 }
 
 function findRegistryEffectDisposer(ctx, targetLabel) {
-  const registry = ctx?.root?.registry || ctx?.registry
-  if (!registry || typeof registry.values !== 'function') return null
   try {
+    // Cordis 4.0.0-rc.12+ treats an unknown string key as a service lookup.
+    const root = ctx?.[CORDIS_ROOT_SYMBOL] ?? (ctx && 'root' in ctx ? ctx.root : null)
+    const registry = root?.registry ?? ctx?.registry
+    if (!registry || typeof registry.values !== 'function') return null
     for (const runtime of registry.values()) {
       const fibers = runtime?.fibers
       if (!fibers || typeof fibers[Symbol.iterator] !== 'function') continue

@@ -231,6 +231,7 @@ async function setupFixture() {
     service,
     configStore,
     addSession,
+    busyWriteIds,
     recycledPaths,
     detachedCalls,
     unarchivedCalls,
@@ -745,6 +746,34 @@ test('client.js preserves store.settings across consecutive single and multi-sel
   // No client error should have been reported.
   const errorReports = apiCalls.filter((c) => c.url.endsWith('/client-status') && c.body?.lastError)
   assert.deepEqual(errorReports, [])
+})
+
+test('delete-service releases a Cordis 4.2 session via the root symbol without reading ctx.root', async () => {
+  const fx = await setupFixture()
+  try {
+    const id = 'session-cordis-root'
+    const { dir } = await fx.addSession({ id, busyWrite: true })
+    let legacyReads = 0
+    Object.defineProperty(fx.ctx, 'root', {
+      get() {
+        legacyReads++
+        throw new Error('cannot get property "root" without inject')
+      },
+    })
+    const release = () => fx.busyWriteIds.delete(id)
+    release[Symbol.for('cordis.effect')] = { label: `agentLoop.lifecycle(${id})` }
+    fx.ctx[Symbol.for('cordis.root')] = {
+      registry: new Map([['owner', { fibers: [{ _disposables: [release] }] }]]),
+    }
+
+    const result = await fx.service.deleteSessions([id])
+    assert.deepEqual(result.failed, [])
+    assert.deepEqual(result.deleted, [id])
+    assert.equal(legacyReads, 0)
+    await assert.rejects(() => access(dir), { code: 'ENOENT' })
+  } finally {
+    await fx.cleanup()
+  }
 })
 
 test('delete-service releases idle in-process live agent write handles via Cordis lifecycle effect and handles external SessionAlreadyOwnedError', async () => {

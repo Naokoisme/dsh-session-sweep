@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session cleanup",
+    "description": "Review storage and select sessions in Settings → Session Cleanup, or right-click a workspace to clean by age. Trash jobs have a 10-second undo window. Permanent deletion cannot be undone."
+  }
+}

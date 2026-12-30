@@ -8,8 +8,6 @@
  *     user conversations and are NEVER cascade-deleted when deleting the source session.
  */
 
-export const SUBAGENT_CASCADE_LIMIT = 500
-
 const LIFECYCLE_NOISE_TYPES = new Set([
   'session',
   'session/header',
@@ -34,6 +32,7 @@ const LIFECYCLE_NOISE_TYPES = new Set([
 export function isSubagentHeader(header) {
   if (!header || typeof header !== 'object') return false
   if (header.origin === 'subagent') return true
+  if (header.origin || header.isSeeded === true) return false
   if (Number.isInteger(header.delegationDepth) && header.delegationDepth > 0) return true
   return false
 }
@@ -74,15 +73,15 @@ export function buildSubagentChildrenMap(entries) {
  * Collect all descendant subagent session IDs spawned by `rootIds` (BFS, cycle-safe).
  * Returns IDs in child-first (bottom-up) deletion order, excluding `rootIds` themselves.
  */
-export function collectDescendantSubagents(rootIds, entries, limit = SUBAGENT_CASCADE_LIMIT) {
-  const childrenMap = buildSubagentChildrenMap(entries)
+export function collectDescendantSubagents(rootIds, entries, limit = Infinity) {
+  const childrenMap = entries instanceof Map ? entries : buildSubagentChildrenMap(entries)
   const rootSet = new Set((rootIds || []).map(String))
   const visited = new Set(rootSet)
   const queue = [...rootSet]
   const descendants = []
 
-  while (queue.length > 0 && descendants.length < limit) {
-    const current = queue.shift()
+  for (let i = 0; i < queue.length && descendants.length < limit; i++) {
+    const current = queue[i]
     const kids = childrenMap.get(current)
     if (!kids) continue
     for (const childId of kids) {

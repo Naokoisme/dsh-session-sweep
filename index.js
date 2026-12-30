@@ -42,7 +42,9 @@ function isSafeOrigin(req) {
   try {
     const parsed = new URL(String(origin))
     const host = parsed.hostname.toLowerCase()
-    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]'
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      parsed.host.toLowerCase() === String(req.headers.host || '').toLowerCase() &&
+      (host === 'localhost' || host === '127.0.0.1' || host === '[::1]')
   } catch {
     return false
   }
@@ -211,6 +213,7 @@ export function apply(ctx) {
       const plan = await service.previewWorkspaceDelete(filter, {
         includeSubagents: body?.includeSubagents,
         mode: body?.mode,
+        scanId: body?.scanId,
       })
       return { ok: true, plan }
     }),
@@ -228,34 +231,27 @@ export function apply(ctx) {
       }
     }),
 
-    registerRoute('/delete', 'POST', async (req) => {
-      const body = await readJsonBody(req)
-      const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : ''
-      const result = await service.deleteSessions([sessionId], {
-        includeSubagents: body?.includeSubagents,
-        mode: body?.mode,
-        stopRunning: body?.stopRunning === true,
-      })
-      if (!result.ok && result.deleted.length === 0 && result.failed.length > 0) {
-        const first = result.failed[0]
-        throw new CleanerError(first.status || 500, first.code || 'DELETE_FAILED', first.message, result)
-      }
-      return result
+    registerRoute('/jobs/status', 'POST', async (req) => {
+      const { jobIds } = await readJsonBody(req)
+      if (!Array.isArray(jobIds)) throw new CleanerError(400, 'INVALID_JOB_IDS', 'jobIds required')
+      return { ok: true, ...service.listJobs(jobIds) }
     }),
 
-    registerRoute('/delete-batch', 'POST', async (req) => {
-      const body = await readJsonBody(req)
-      const ids = Array.isArray(body?.sessionIds) ? body.sessionIds : []
-      return service.deleteSessions(ids, {
-        includeSubagents: body?.includeSubagents,
-        mode: body?.mode,
-        stopRunning: body?.stopRunning === true,
-      })
+    registerRoute('/jobs/cancel', 'POST', async (req) => {
+      const { jobId } = await readJsonBody(req)
+      return { ok: true, job: service.cancelJob(jobId) }
+    }),
+
+    registerRoute('/recovery', 'GET', async () => ({ ok: true, items: await service.listRecovery() })),
+    registerRoute('/recovery/restore', 'POST', async (req) => {
+      const { id } = await readJsonBody(req)
+      return { ok: true, ...await service.restoreSession(id) }
     }),
   ]
 
   if (typeof ctx.effect === 'function') {
     ctx.effect(() => () => {
+      const drained = service.close()
       for (const dispose of disposers) {
         try {
           if (typeof dispose === 'function') dispose()
@@ -263,6 +259,7 @@ export function apply(ctx) {
           // ignore
         }
       }
+      return drained
     }, 'dsh-session-sweep: http routes')
   }
 }

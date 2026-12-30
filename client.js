@@ -26,7 +26,6 @@ window.__ModuleLoader__.load({
     const {
       createElement: h,
       Fragment,
-      useCallback,
       useEffect,
       useMemo,
       useState,
@@ -34,13 +33,14 @@ window.__ModuleLoader__.load({
     } = React
 
     const PLUGIN_ID = 'dsh-session-sweep'
-    const CLIENT_VERSION = '0.2.4'
+    const CLIENT_VERSION = '0.3.0'
     const WORKSPACE_AGE_PRESETS = Object.freeze([3, 7, 14, 30, 90])
     const DEFAULT_SETTINGS = Object.freeze({
       deleteMode: 'recycle',
       confirmBeforeDelete: true,
       deleteSubagents: true,
       staleDays: 30,
+      keepRecent: 3,
     })
     const API_PREFIX = '/api/dsh-session-sweep'
     const STYLE_TAG_ID = 'dsh-session-sweep-style'
@@ -53,7 +53,7 @@ window.__ModuleLoader__.load({
       zh: {
         nav: '会话清理',
         title: '会话清理',
-        intro: '释放一次性或陈年历史会话占用的磁盘空间。所有新旧会话均适用；仅清理 ~/.dsh 下的会话日志与缓存，绝不触碰项目目录与 Git 仓库。',
+        intro: '查看存储分布，按工作区、活跃时间或大小清理会话。不会删除项目文件。',
         menuDelete: '删除会话',
         menuMultiSelect: '多选删除',
         menuExitMultiSelect: '退出多选',
@@ -106,7 +106,7 @@ window.__ModuleLoader__.load({
         toastError: (msg) => `删除失败：${msg}`,
         toastSaved: '设置已保存',
         cardTotalSpace: '会话总占用',
-        cardSessionsSub: (top, sub) => sub > 0 ? `${top} 条会话 · 含 ${sub} 个子代理` : `${top} 条会话`,
+        cardSessionsSub: (top, sub) => sub > 0 ? `${top} 条会话 · ${sub} 个子代理` : `${top} 条会话`,
         cardStale: (days) => `超 ${days} 天未活跃`,
         cardStaleHint: '点击筛选陈年会话',
         cardEmptyArchive: '空白 / 已归档',
@@ -123,9 +123,9 @@ window.__ModuleLoader__.load({
         sortOldest: '按最久未活跃',
         sortNewest: '按最近活跃',
         sortTitle: '按标题排序',
-        selectAllVisible: (n) => `全选当前列表 (${n})`,
+        selectAllVisible: (n, paged) => `全选${paged ? '所有页的' : ''}筛选结果 (${n})`,
         clearSelection: '清空选择',
-        deleteSelected: (n, size) => `删除选中 (${n} · ${size})`,
+        deleteSelected: (n, size, permanent) => `${permanent ? '永久删除' : '移入回收站'} (${n} · ${size})`,
         emptyList: '当前筛选条件下没有可清理的会话。',
         untitled: '未命名会话',
         badgeEmpty: '空白',
@@ -138,10 +138,10 @@ window.__ModuleLoader__.load({
         daysAgo: (n) => `${n} 天前`,
         prefsHeading: '清理偏好',
         prefRecycleTitle: '默认移入系统回收站',
-        prefRecycleDescOn: '删除后移入系统回收站，误删可从桌面回收站还原；清空回收站即释放磁盘空间。',
+        prefRecycleDescOn: '回收前有 10 秒可撤销。清空系统回收站才释放空间；系统还原不会自动恢复工作区归属。',
         prefRecycleDescOff: '关闭后，确认删除将直接从硬盘永久移除，立即释放空间且不可恢复。',
         prefConfirmTitle: '删除前弹出确认框',
-        prefConfirmDesc: '建议保持开启。即使关闭，按住 Shift 点击删除仍会强制弹出确认框。',
+        prefConfirmDesc: '关闭后仅普通单条回收可免确认；Shift 可强制确认。批量和永久删除始终需确认。',
         prefSubagentsTitle: '同时清理子代理会话',
         prefSubagentsDesc: '删除父会话时一并清掉它派生的子代理孤儿日志；独立的 fork 分支不会被连带删除。',
         prefStaleTitle: '陈年会话判定天数',
@@ -152,7 +152,7 @@ window.__ModuleLoader__.load({
       en: {
         nav: 'Session Cleanup',
         title: 'Session Cleanup',
-        intro: 'Reclaim disk space from one-off or stale sessions (works for all legacy and new sessions). Only ~/.dsh logs and caches are removed — project directories and Git worktrees are never touched.',
+        intro: 'Review storage and clean up by workspace, activity or size. Project files stay untouched.',
         menuDelete: 'Delete session',
         menuMultiSelect: 'Select to delete',
         menuExitMultiSelect: 'Exit selection',
@@ -222,9 +222,9 @@ window.__ModuleLoader__.load({
         sortOldest: 'Oldest active',
         sortNewest: 'Recently active',
         sortTitle: 'Title A–Z',
-        selectAllVisible: (n) => `Select visible (${n})`,
+        selectAllVisible: (n, paged) => `Select all matches${paged ? ' across pages' : ''} (${n})`,
         clearSelection: 'Clear',
-        deleteSelected: (n, size) => `Delete selected (${n} · ${size})`,
+        deleteSelected: (n, size, permanent) => `${permanent ? 'Delete permanently' : 'Move to trash'} (${n} · ${size})`,
         emptyList: 'No sessions match the current filter.',
         untitled: 'Untitled session',
         badgeEmpty: 'Empty',
@@ -237,10 +237,10 @@ window.__ModuleLoader__.load({
         daysAgo: (n) => `${n}d ago`,
         prefsHeading: 'Cleanup Preferences',
         prefRecycleTitle: 'Move deleted sessions to system trash',
-        prefRecycleDescOn: 'Deleted sessions go to the OS Recycle Bin / Trash so accidental deletes can be restored.',
+        prefRecycleDescOn: 'Undo within 10 seconds. Empty Trash to free space. OS restore does not restore workspace membership.',
         prefRecycleDescOff: 'When off, confirmed deletes are permanently removed from disk right away.',
         prefConfirmTitle: 'Ask before deleting',
-        prefConfirmDesc: 'Recommended. Holding Shift while clicking Delete always forces a confirmation dialog.',
+        prefConfirmDesc: 'Only a single idle session without children can skip confirmation when using Trash. Shift always asks.',
         prefSubagentsTitle: 'Also delete spawned subagents',
         prefSubagentsDesc: 'Cleans up orphan subagent logs spawned by the parent session. Independent forks are preserved.',
         prefStaleTitle: 'Stale threshold',
@@ -262,6 +262,10 @@ window.__ModuleLoader__.load({
         i += 1
       }
       return `${val >= 100 ? val.toFixed(0) : val >= 10 ? val.toFixed(1) : val.toFixed(2)} ${units[i]}`
+    }
+
+    function cleanupBytes(item, settings) {
+      return (settings.deleteSubagents ? item?.totalSizeBytes : undefined) ?? item?.sizeBytes ?? 0
     }
 
     function formatRelativeTime(ms, dict) {
@@ -350,15 +354,32 @@ window.__ModuleLoader__.load({
     const CSS = `
       .dsc-danger-item,
       .dsc-danger-item:not(:disabled) {
-        color: var(--dsw-alias-state-error-primary, #e5484d) !important;
+        color: var(--dsw-alias-state-error-primary) !important;
       }
       .dsc-danger-btn {
-        color: var(--dsw-alias-state-error-primary, #e5484d) !important;
-        border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, #e5484d) 45%, transparent) !important;
+        color: var(--dsw-alias-state-error-primary) !important;
+        border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 45%, transparent) !important;
       }
       .dsc-danger-btn:hover:not(:disabled) {
-        background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #e5484d) 12%, transparent) !important;
+        background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent) !important;
       }
+      .dsc-danger-btn.dsc-permanent, .dsc-danger-btn.dsc-permanent:hover:not(:disabled) {
+        background: var(--dsw-alias-state-error-primary) !important;
+        color: var(--dsw-alias-bg-layer-1) !important;
+      }
+      .dsc-settings summary, .dsc-modal summary { cursor: pointer; padding-block: 5px; }
+      .dsc-modal > * { flex-shrink: 0; }
+      .dsc-progress { bottom: 80px !important; max-height: 32vh; overflow: auto; width: max-content; box-sizing: border-box; }
+      .dsc-progress .dsc-job + .dsc-job { border-top: 1px solid var(--dsw-alias-border-l1); padding-top: 8px; margin-top: 8px; }
+      .dsc-job-name { display: block; max-width: min(440px, 75vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+      .dsc-job progress { flex: 1 1 60px; }
+      .dsc-progress progress, .dsc-settings progress { width: 90px; accent-color: var(--dsw-alias-brand-primary); }
+      .dsc-stack { display: flex; overflow: hidden; height: 10px; border-radius: 8px; margin: 9px 0; }
+      .dsc-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; }
+      .dsc-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+      .dsc-input:focus-visible, .dsc-select:focus-visible, .dsc-days-input:focus-visible, .dsc-switch:focus-visible, .dsc-modal-close:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+      .dsc-footer-bar, .dsc-footer-actions, .dsc-modal-footer { flex-wrap: wrap; }
+      .dsc-report { overflow-wrap: anywhere; font-size: 12px; padding-block: 6px; }
       .dsc-legacy-menu-btn {
         all: unset;
         box-sizing: border-box;
@@ -371,10 +392,10 @@ window.__ModuleLoader__.load({
         font-size: 13px;
         line-height: 18px;
         cursor: pointer;
-        color: var(--dsw-alias-label-primary, inherit);
+        color: var(--dsw-alias-label-primary);
       }
       .dsc-legacy-menu-btn:hover {
-        background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,0.1));
+        background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent);
       }
       .dsc-footer-bar {
         display: flex;
@@ -384,12 +405,12 @@ window.__ModuleLoader__.load({
         padding: 6px 8px;
         margin: 4px 0;
         border-radius: 8px;
-        border: 1px solid var(--dsw-alias-border-l2, rgba(127,127,127,0.22));
-        background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,0.08)));
+        border: 1px solid var(--dsw-alias-border-l2);
+        background: var(--dsw-alias-bg-layer-2);
         font-size: 12px;
       }
       .dsc-footer-count {
-        color: var(--dsw-alias-label-primary, inherit);
+        color: var(--dsw-alias-label-primary);
         font-weight: 500;
         white-space: nowrap;
       }
@@ -404,9 +425,9 @@ window.__ModuleLoader__.load({
         justify-content: center;
         height: 28px;
         padding: 0 10px;
-        border: 1px solid var(--dsw-alias-border-l2, rgba(127,127,127,0.28));
-        background: var(--dsw-alias-bg-layer-1, transparent);
-        color: var(--dsw-alias-label-primary, inherit);
+        border: 1px solid var(--dsw-alias-border-l2);
+        background: var(--dsw-alias-bg-layer-1);
+        color: var(--dsw-alias-label-primary);
         border-radius: 7px;
         font-size: 12px;
         line-height: 18px;
@@ -414,7 +435,7 @@ window.__ModuleLoader__.load({
         white-space: nowrap;
       }
       .dsc-btn:hover:not(:disabled) {
-        background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,0.12));
+        background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent);
       }
       .dsc-btn:disabled {
         opacity: 0.45;
@@ -433,9 +454,10 @@ window.__ModuleLoader__.load({
         margin: 0 6px 0 2px;
         flex: none;
         cursor: pointer;
-        accent-color: var(--dsw-alias-brand-primary, var(--dsw-alias-state-business-primary, #4d6bfe));
+        accent-color: var(--dsw-alias-brand-primary);
       }
       .dsc-backdrop {
+        pointer-events: auto;
         position: fixed;
         inset: 0;
         z-index: 9999;
@@ -443,7 +465,7 @@ window.__ModuleLoader__.load({
         align-items: center;
         justify-content: center;
         padding: 16px;
-        background: rgba(0, 0, 0, 0.48);
+        background: color-mix(in srgb, var(--dsw-alias-label-primary) 35%, transparent);
         backdrop-filter: blur(2px);
       }
       .dsc-modal {
@@ -451,10 +473,10 @@ window.__ModuleLoader__.load({
         max-height: 85vh;
         overflow: auto;
         border-radius: 14px;
-        border: 1px solid var(--dsw-alias-border-l2, rgba(127,127,127,0.24));
-        background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-elevated, #1e1e20));
-        color: var(--dsw-alias-label-primary, inherit);
-        box-shadow: 0 16px 48px rgba(0, 0, 0, 0.35);
+        border: 1px solid var(--dsw-alias-border-l2);
+        background: var(--dsw-alias-bg-layer-1);
+        color: var(--dsw-alias-label-primary);
+        box-shadow: 0 16px 48px color-mix(in srgb, var(--dsw-alias-label-primary) 16%, transparent);
         padding: 18px 20px;
         display: flex;
         flex-direction: column;
@@ -481,23 +503,23 @@ window.__ModuleLoader__.load({
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        color: var(--dsw-alias-label-secondary, inherit);
+        color: var(--dsw-alias-label-secondary);
         font-size: 16px;
       }
       .dsc-modal-close:hover {
-        background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,0.12));
+        background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent);
       }
       .dsc-modal-desc {
         margin: 0;
         font-size: 13px;
         line-height: 19px;
-        color: var(--dsw-alias-label-secondary, rgba(127,127,127,0.88));
+        color: var(--dsw-alias-label-secondary);
       }
       .dsc-modal-box {
         padding: 10px 12px;
         border-radius: 8px;
-        border: 1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2, rgba(127,127,127,0.2)));
-        background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,0.06)));
+        border: 1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2));
+        background: var(--dsw-alias-bg-layer-2);
         display: flex;
         flex-direction: column;
         gap: 4px;
@@ -508,15 +530,15 @@ window.__ModuleLoader__.load({
         word-break: break-word;
       }
       .dsc-modal-muted {
-        color: var(--dsw-alias-label-secondary, rgba(127,127,127,0.85));
+        color: var(--dsw-alias-label-secondary);
         font-size: 12px;
         line-height: 18px;
       }
       .dsc-modal-warn {
         padding: 8px 10px;
         border-radius: 8px;
-        background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #e5484d) 12%, transparent);
-        color: var(--dsw-alias-state-error-primary, #e5484d);
+        background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
+        color: var(--dsw-alias-state-error-primary);
         font-size: 12px;
         line-height: 18px;
       }
@@ -526,7 +548,7 @@ window.__ModuleLoader__.load({
         margin: 4px 0 0;
         padding-left: 16px;
         font-size: 12px;
-        color: var(--dsw-alias-label-secondary, inherit);
+        color: var(--dsw-alias-label-secondary);
       }
       .dsc-modal-check {
         display: flex;
@@ -552,16 +574,16 @@ window.__ModuleLoader__.load({
         align-items: center;
         gap: 8px;
         font-size: 12px;
-        color: var(--dsw-alias-label-secondary, inherit);
+        color: var(--dsw-alias-label-secondary);
       }
       .dsc-days-input {
         width: 78px;
         height: 28px;
         padding: 0 8px;
         border-radius: 7px;
-        border: 1px solid var(--dsw-alias-border-l2, rgba(127,127,127,0.28));
-        background: var(--dsw-alias-bg-layer-1, transparent);
-        color: var(--dsw-alias-label-primary, inherit);
+        border: 1px solid var(--dsw-alias-border-l2);
+        background: var(--dsw-alias-bg-layer-1);
+        color: var(--dsw-alias-label-primary);
         font-size: 12px;
         outline: none;
       }
@@ -573,17 +595,17 @@ window.__ModuleLoader__.load({
         z-index: 10000;
         padding: 9px 16px;
         border-radius: 10px;
-        border: 1px solid var(--dsw-alias-border-l2, rgba(127,127,127,0.28));
-        background: var(--dsw-alias-bg-layer-1, #222);
-        color: var(--dsw-alias-label-primary, #fff);
-        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+        border: 1px solid var(--dsw-alias-border-l2);
+        background: var(--dsw-alias-bg-layer-1);
+        color: var(--dsw-alias-label-primary);
+        box-shadow: 0 8px 28px color-mix(in srgb, var(--dsw-alias-label-primary) 16%, transparent);
         font-size: 13px;
         line-height: 19px;
         max-width: min(520px, 90vw);
         pointer-events: auto;
       }
       .dsc-toast-success {
-        border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary, #22c55e) 50%, transparent);
+        border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 50%, transparent);
       }
       .dsc-switch {
         all: unset;
@@ -593,14 +615,14 @@ window.__ModuleLoader__.load({
         height: 22px;
         min-width: 40px;
         border-radius: 11px;
-        border: 1px solid var(--dsw-alias-border-l2, rgba(127,127,127,0.32));
-        background: var(--dsw-alias-bg-layer-2, rgba(127,127,127,0.22));
+        border: 1px solid var(--dsw-alias-border-l2);
+        background: var(--dsw-alias-bg-layer-2);
         cursor: pointer;
         transition: background-color 0.16s ease, border-color 0.16s ease;
         flex: none;
       }
       .dsc-switch-on {
-        background: var(--dsw-alias-brand-primary, var(--dsw-alias-state-business-primary, #4d6bfe)) !important;
+        background: var(--dsw-alias-brand-primary) !important;
         border-color: transparent !important;
       }
       .dsc-switch-knob {
@@ -610,8 +632,8 @@ window.__ModuleLoader__.load({
         width: 16px;
         height: 16px;
         border-radius: 50%;
-        background: #fff;
-        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+        background: var(--dsw-alias-bg-layer-1);
+        box-shadow: 0 1px 3px color-mix(in srgb, var(--dsw-alias-label-primary) 16%, transparent);
         transition: left 0.16s ease;
         display: block;
       }
@@ -626,7 +648,7 @@ window.__ModuleLoader__.load({
         width: 100%;
         max-width: 780px;
         padding-bottom: 24px;
-        color: var(--dsw-alias-label-primary, inherit);
+        color: var(--dsw-alias-label-primary);
       }
       .dsc-header {
         display: flex;
@@ -644,42 +666,43 @@ window.__ModuleLoader__.load({
         margin: 4px 0 0;
         font-size: 12px;
         line-height: 18px;
-        color: var(--dsw-alias-label-secondary, rgba(127,127,127,0.85));
+        color: var(--dsw-alias-label-secondary);
       }
       .dsc-cards {
         display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-columns: repeat(auto-fit, minmax(124px, 1fr));
         gap: 10px;
       }
       @media (max-width: 640px) {
         .dsc-cards { grid-template-columns: 1fr; }
       }
       .dsc-card {
+        min-width: 0;
         padding: 12px 14px;
         border-radius: 10px;
-        border: 1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2, rgba(127,127,127,0.2)));
-        background: var(--dsw-alias-bg-layer-2, transparent);
+        border: 1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2));
+        background: var(--dsw-alias-bg-layer-2);
         text-align: left;
         cursor: pointer;
         transition: background-color 0.14s ease;
       }
       .dsc-card:hover {
-        background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,0.1));
+        background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent);
       }
       .dsc-card-label {
         font-size: 12px;
-        color: var(--dsw-alias-label-secondary, rgba(127,127,127,0.85));
+        color: var(--dsw-alias-label-secondary);
       }
       .dsc-card-value {
         margin-top: 4px;
         font-size: 18px;
         font-weight: 600;
-        color: var(--dsw-alias-label-primary, inherit);
+        color: var(--dsw-alias-label-primary);
       }
       .dsc-card-sub {
         margin-top: 2px;
         font-size: 11px;
-        color: var(--dsw-alias-label-tertiary, rgba(127,127,127,0.75));
+        color: var(--dsw-alias-label-secondary);
       }
       .dsc-toolbar {
         display: flex;
@@ -692,21 +715,21 @@ window.__ModuleLoader__.load({
         gap: 6px;
       }
       .dsc-pill {
-        border: 1px solid var(--dsw-alias-border-l2, rgba(127,127,127,0.22));
+        border: 1px solid var(--dsw-alias-border-l2);
         background: transparent;
-        color: var(--dsw-alias-label-secondary, inherit);
+        color: var(--dsw-alias-label-secondary);
         border-radius: 999px;
         padding: 4px 10px;
         font-size: 12px;
         cursor: pointer;
       }
       .dsc-pill:hover {
-        background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,0.08));
+        background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent);
       }
       .dsc-pill-active {
-        color: var(--dsw-alias-label-primary, inherit);
-        border-color: var(--dsw-alias-brand-primary, var(--dsw-alias-state-business-primary, #4d6bfe));
-        background: color-mix(in srgb, var(--dsw-alias-brand-primary, var(--dsw-alias-state-business-primary, #4d6bfe)) 14%, transparent);
+        color: var(--dsw-alias-label-primary);
+        border-color: var(--dsw-alias-brand-primary);
+        background: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent);
         font-weight: 500;
       }
       .dsc-controls {
@@ -716,12 +739,13 @@ window.__ModuleLoader__.load({
         align-items: center;
       }
       .dsc-input, .dsc-select {
+        max-width: 100%;
         height: 32px;
         padding: 0 10px;
         border-radius: 7px;
-        border: 1px solid var(--dsw-alias-border-l2, rgba(127,127,127,0.28));
-        background: var(--dsw-alias-bg-layer-1, transparent);
-        color: var(--dsw-alias-label-primary, inherit);
+        border: 1px solid var(--dsw-alias-border-l2);
+        background: var(--dsw-alias-bg-layer-1);
+        color: var(--dsw-alias-label-primary);
         font-size: 12px;
         outline: none;
       }
@@ -730,8 +754,8 @@ window.__ModuleLoader__.load({
         min-width: 140px;
       }
       .dsc-select option {
-        background: var(--dsw-alias-bg-layer-1, #1e1e20);
-        color: var(--dsw-alias-label-primary, #fff);
+        background: var(--dsw-alias-bg-layer-1);
+        color: var(--dsw-alias-label-primary);
       }
       .dsc-bulk-bar {
         display: flex;
@@ -741,12 +765,12 @@ window.__ModuleLoader__.load({
         flex-wrap: wrap;
         padding: 8px 10px;
         border-radius: 8px;
-        border: 1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2, rgba(127,127,127,0.2)));
-        background: var(--dsw-alias-bg-layer-2, rgba(127,127,127,0.05));
+        border: 1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2));
+        background: var(--dsw-alias-bg-layer-2);
         font-size: 12px;
       }
       .dsc-list {
-        border: 1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2, rgba(127,127,127,0.2)));
+        border: 1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2));
         border-radius: 10px;
         overflow: hidden;
         max-height: 380px;
@@ -757,12 +781,12 @@ window.__ModuleLoader__.load({
         align-items: center;
         gap: 10px;
         padding: 9px 12px;
-        border-bottom: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,0.14));
+        border-bottom: 1px solid var(--dsw-alias-border-l1);
         font-size: 13px;
       }
       .dsc-row:last-child { border-bottom: none; }
       .dsc-row:hover {
-        background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,0.06));
+        background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent);
       }
       .dsc-row-main {
         flex: 1;
@@ -773,11 +797,13 @@ window.__ModuleLoader__.load({
       }
       .dsc-row-title-line {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: 6px;
         min-width: 0;
       }
       .dsc-row-title {
+        max-width: 100%;
         font-weight: 500;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -788,7 +814,7 @@ window.__ModuleLoader__.load({
         flex-wrap: wrap;
         gap: 6px;
         font-size: 11px;
-        color: var(--dsw-alias-label-tertiary, rgba(127,127,127,0.8));
+        color: var(--dsw-alias-label-secondary);
       }
       .dsc-badge {
         display: inline-block;
@@ -796,19 +822,19 @@ window.__ModuleLoader__.load({
         border-radius: 999px;
         font-size: 10px;
         line-height: 15px;
-        border: 1px solid var(--dsw-alias-border-l2, rgba(127,127,127,0.24));
-        color: var(--dsw-alias-label-secondary, inherit);
+        border: 1px solid var(--dsw-alias-border-l2);
+        color: var(--dsw-alias-label-secondary);
         flex: none;
       }
       .dsc-badge-warn {
-        border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, #e5484d) 45%, transparent);
-        color: var(--dsw-alias-state-error-primary, #e5484d);
+        border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 45%, transparent);
+        color: var(--dsw-alias-state-error-primary);
       }
       .dsc-row-size {
         flex: none;
         font-size: 12px;
         font-variant-numeric: tabular-nums;
-        color: var(--dsw-alias-label-secondary, inherit);
+        color: var(--dsw-alias-label-secondary);
         min-width: 68px;
         text-align: right;
       }
@@ -816,10 +842,10 @@ window.__ModuleLoader__.load({
         padding: 28px 16px;
         text-align: center;
         font-size: 13px;
-        color: var(--dsw-alias-label-tertiary, rgba(127,127,127,0.8));
+        color: var(--dsw-alias-label-secondary);
       }
       .dsc-prefs {
-        border-top: 1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2, rgba(127,127,127,0.2)));
+        border-top: 1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2));
         padding-top: 14px;
       }
       .dsc-prefs-title {
@@ -833,7 +859,7 @@ window.__ModuleLoader__.load({
         align-items: center;
         gap: 16px;
         padding: 12px 0;
-        border-bottom: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,0.14));
+        border-bottom: 1px solid var(--dsw-alias-border-l1);
       }
       .dsc-pref-row:last-child { border-bottom: none; }
       .dsc-pref-label {
@@ -844,7 +870,7 @@ window.__ModuleLoader__.load({
         margin-top: 2px;
         font-size: 12px;
         line-height: 17px;
-        color: var(--dsw-alias-label-secondary, rgba(127,127,127,0.85));
+        color: var(--dsw-alias-label-secondary);
       }
     `
 
@@ -856,7 +882,7 @@ window.__ModuleLoader__.load({
         credentials: 'same-origin',
       })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) {
+      if (!res.ok || data?.ok === false) {
         const err = new Error(data?.error || `HTTP ${res.status}`)
         err.status = res.status
         err.code = data?.code || 'HTTP_ERROR'
@@ -930,6 +956,7 @@ window.__ModuleLoader__.load({
         modal: null,
         toast: null,
         inventoryVersion: 0,
+        jobs: [],
       })
 
       const reportStatus = (patch) => {
@@ -1018,7 +1045,7 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const trackedJobs = new Map() // jobId -> { meta, removedIds: Set<string> }
+      const trackedJobs = new Map() // jobId -> session IDs already removed from the sidebar
       let pollInterval = null
       let earlyPollTimer = null
       let pollInFlight = false
@@ -1036,392 +1063,189 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const notifyJobFinished = (job, meta) => {
-        const dict = DICT[getLocaleLang(ctx)]
-        const okCount = Array.isArray(job.deleted) ? job.deleted.length : 0
-        const subCount = Array.isArray(job.deletedSubagents) ? job.deletedSubagents.length : 0
-        const failCount = Array.isArray(job.failed) ? job.failed.length : 0
-        const skippedRunningCount = Array.isArray(job.skippedRunning) ? job.skippedRunning.length : 0
-        const sizeLabel = formatBytes(job.freedBytes || 0)
-
-        if (job.status === 'failed' && okCount === 0 && subCount === 0) {
-          const firstMsg = job.error || job.failed?.[0]?.message || 'Unknown error'
-          showToast(dict.toastError(firstMsg))
-          return
-        }
-        if (failCount > 0 && (okCount > 0 || subCount > 0)) {
-          showToast(dict.toastPartial(okCount, failCount, sizeLabel))
-          return
-        }
-        if (okCount === 0 && subCount === 0) {
-          if (meta?.workspaceLabel !== undefined) {
-            let msg = dict.toastNoMatches(meta.workspaceLabel, meta.olderThanDays || 0)
-            if (skippedRunningCount > 0) msg += dict.toastSkippedRunningSuffix(skippedRunningCount)
-            showToast(msg)
-          }
-          return
-        }
-        let msg = job.mode === 'permanent'
-          ? dict.toastPermanent(okCount, subCount, sizeLabel)
-          : dict.toastRecycled(okCount, subCount, sizeLabel)
-        if (skippedRunningCount > 0) {
-          msg += dict.toastSkippedRunningSuffix(skippedRunningCount)
-        }
-        showToast(msg, 'success')
+      const text = (zh, en) => getLocaleLang(ctx) === 'zh' ? zh : en
+      const activeJob = job => job.status === 'queued' || job.status === 'running'
+      // Keep cancel buttons in a stable order while polling. The history limit
+      // applies to finished jobs only, never to an active job's undo control.
+      const orderJobs = jobs => {
+        let finished = 0
+        return jobs.sort((a, b) => Number(activeJob(b)) - Number(activeJob(a)) ||
+          (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0) || a.id.localeCompare(b.id))
+          .filter(job => activeJob(job) || ++finished <= 30)
       }
-
-      const applyJobUpdate = (job) => {
-        if (!job || !job.id) return
+      const post = (path, body) => apiFetch(path, { method: 'POST', body })
+      const jobSummary = job => {
+        const n = job.deleted.length + job.deletedSubagents.length
+        const size = formatBytes(job.mode === 'permanent' ? job.freedBytes : job.recycledBytes)
+        const skipped = job.skipped?.length || 0
+        const verb = job.mode === 'permanent' ? text('永久删除', 'Deleted') : text('移入回收站', 'Moved to trash')
+        return `${verb} ${n} · ${size} · ${text('跳过', 'Skipped')} ${skipped} · ${text('失败', 'Failed')} ${job.failed.length}`
+      }
+      const applyJobUpdate = job => {
         const tracked = trackedJobs.get(job.id)
         if (!tracked) return
-
-        const newlyRemoved = []
-        for (const id of [...(job.deleted || []), ...(job.deletedSubagents || [])]) {
-          const sid = String(id)
-          if (!tracked.removedIds.has(sid)) {
-            tracked.removedIds.add(sid)
-            newlyRemoved.push(sid)
-          }
+        const removed = [...job.deleted, ...job.deletedSubagents].filter(id => !tracked.has(id))
+        for (const id of removed) tracked.add(id)
+        if (removed.length) {
+          leaveIfCurrent(removed)
+          removeFromHostSidebar(removed)
         }
-        if (newlyRemoved.length > 0) {
-          removeFromHostSidebar(newlyRemoved)
-        }
-
-        if (job.status === 'completed' || job.status === 'failed') {
-          trackedJobs.delete(job.id)
-          store.set((s) => ({ ...s, inventoryVersion: (s.inventoryVersion || 0) + 1 }))
-          refreshHostSidebar([])
-          notifyJobFinished(job, tracked.meta)
-        }
+        const finished = !activeJob(job)
+        store.set(s => ({ ...s, jobs: orderJobs([job, ...s.jobs.filter(j => j.id !== job.id)]),
+          inventoryVersion: s.inventoryVersion + (finished ? 1 : 0) }))
+        if (!finished) return
+        trackedJobs.delete(job.id)
+        if (!trackedJobs.size) stopJobPolling()
+        refreshHostSidebar([])
+        const cancelled = job.status === 'cancelled' ? text('已取消 · ', 'Cancelled · ') : ''
+        showToast(cancelled + (job.error || jobSummary(job)), job.failed.length || job.error || job.skipped?.length ? undefined : 'success')
       }
-
       const pollJobsOnce = async () => {
-        if (pollInFlight) return
-        if (trackedJobs.size === 0) {
-          stopJobPolling()
-          return
-        }
+        if (pollInFlight || !trackedJobs.size) return
+        const jobIds = [...trackedJobs.keys()]
         pollInFlight = true
         try {
-          const data = await apiFetch('/jobs')
-          const list = Array.isArray(data?.jobs) ? data.jobs : []
-          const seen = new Set()
-          for (const job of list) {
-            if (!job || !job.id) continue
-            seen.add(job.id)
-            if (trackedJobs.has(job.id)) {
-              applyJobUpdate(job)
-            }
+          const { jobs } = await post('/jobs/status', { jobIds })
+          for (const job of jobs) applyJobUpdate(job)
+          const seen = new Set(jobs.map(j => j.id))
+          const missing = jobIds.filter(id => !seen.has(id) && trackedJobs.has(id))
+          if (missing.length) {
+            for (const id of missing) trackedJobs.delete(id)
+            store.set(s => ({ ...s, jobs: s.jobs.filter(j => !missing.includes(j.id)), inventoryVersion: s.inventoryVersion + 1 }))
+            showToast(text('任务状态已失效，请刷新核对', 'Task status expired. Refresh to verify.'))
           }
-          // If a tracked job was pruned before we saw it, drop tracking cleanly.
-          if (Number(data?.activeCount || 0) === 0 && trackedJobs.size > 0) {
-            for (const id of [...trackedJobs.keys()]) {
-              if (!seen.has(id)) trackedJobs.delete(id)
-            }
-          }
-          if (trackedJobs.size === 0) {
-            stopJobPolling()
-          }
-        } catch {
-          // keep polling briefly if transient error
-        } finally {
-          pollInFlight = false
+          if (!trackedJobs.size) stopJobPolling()
+        } catch { /* retry transient errors without resubmitting */ }
+        finally { pollInFlight = false }
+      }
+      const trackJob = job => {
+        if (!trackedJobs.has(job.id)) trackedJobs.set(job.id, new Set())
+        applyJobUpdate(job)
+        if (trackedJobs.size && !pollInterval) {
+          earlyPollTimer = setTimeout(pollJobsOnce, 220)
+          pollInterval = setInterval(pollJobsOnce, 800)
         }
       }
-
-      const startJobPolling = () => {
-        if (trackedJobs.size === 0) return
-        if (!earlyPollTimer) {
-          earlyPollTimer = setTimeout(() => {
-            earlyPollTimer = null
-            void pollJobsOnce()
-          }, 220)
-        }
-        if (!pollInterval) {
-          pollInterval = setInterval(() => {
-            void pollJobsOnce()
-          }, 800)
-        }
+      const syncHistory = jobs => {
+        const known = new Set(store.get().jobs.map(j => j.id))
+        const fresh = jobs.filter(j => !known.has(j.id))
+        if (!fresh.length) return
+        store.set(s => ({ ...s, jobs: orderJobs([...s.jobs, ...fresh]) }))
+        for (const job of fresh.filter(activeJob)) trackJob(job)
       }
-
-      const executeLegacyFallbackSilent = async ({ ids, mode, includeSubagents, stopRunning }) => {
-        const dict = DICT[getLocaleLang(ctx)]
-        const endpoint = ids.length === 1 ? '/delete' : '/delete-batch'
-        const payload = ids.length === 1
-          ? { sessionId: ids[0], mode, includeSubagents, stopRunning: Boolean(stopRunning) }
-          : { sessionIds: ids, mode, includeSubagents, stopRunning: Boolean(stopRunning) }
+      const cancelJob = async jobId => {
+        try { applyJobUpdate((await post('/jobs/cancel', { jobId })).job) }
+        catch (err) { showToast(err.message) }
+      }
+      const closePreview = () => {
+        previewSeq++
+        clearTimeout(customDaysTimer)
+        store.set({ modal: null })
+      }
+      const canConfirm = modal => Boolean(modal && !modal.loading && !modal.error && modal.plan?.planId &&
+        modal.plan.targets.length && modal.plan.totalSessions > 0 &&
+        (modal.mode !== 'permanent' || modal.confirmCount === String(modal.plan.totalSessions)))
+      const submit = async modal => {
+        // Recheck the current object too: an old render must not authorize a
+        // stale plan, even during debounce or a double click.
+        if (store.get().modal !== modal || !canConfirm(modal)) return
+        const { plan } = modal
+        closePreview()
+        exitMultiSelect()
         try {
-          const res = await apiFetch(endpoint, { method: 'POST', body: payload })
-          const removedIds = [
-            ...(Array.isArray(res.deleted) ? res.deleted : []),
-            ...(Array.isArray(res.deletedSubagents) ? res.deletedSubagents : []),
-          ]
-          store.set((s) => ({ ...s, inventoryVersion: (s.inventoryVersion || 0) + 1 }))
-          refreshHostSidebar(removedIds)
-          notifyJobFinished({
-            status: res.ok ? 'completed' : 'failed',
-            mode,
-            deleted: res.deleted || [],
-            deletedSubagents: res.deletedSubagents || [],
-            failed: res.failed || [],
-            skippedRunning: [],
-            freedBytes: res.freedBytes || 0,
-            error: res.failed?.[0]?.message || null,
-          }, null)
-        } catch (error) {
-          refreshHostSidebar([])
-          showToast(dict.toastError(error?.message || String(error)))
+          const { job } = await post('/jobs', { planId: plan.planId, confirmed: true,
+            confirmedCount: plan.totalSessions, stopRunning: plan.hasRunning,
+            label: modal.displayTitle || plan.targets[0].title || modal.fallbackTitles?.[plan.targets[0].sessionId] || plan.targets[0].sessionId })
+          trackJob(job)
+        } catch (err) {
+          if (err.status >= 400 && err.status < 500) return showToast(DICT[getLocaleLang(ctx)].toastError(err.message))
+          // A lost response is not a failed deletion. Reconnect to any running
+          // jobs without replaying the request or claiming that nothing moved.
+          showToast(text('提交结果不明，请先核对最近清理记录，不要重复提交。', 'Submission uncertain. Check recent cleanup jobs before retrying.'))
+          apiFetch('/jobs').then(({ jobs }) => { if (jobs) syncHistory(jobs) }).catch(() => {})
         }
       }
 
-      const enqueueBackgroundDelete = ({
-        ids = [],
-        workspaceFilter = null,
-        optimisticIds = [],
-        mode,
-        includeSubagents,
-        stopRunning = false,
-        label = null,
-        meta = null,
-      }) => {
-        const uniqueIds = [...new Set((ids || []).map(String).filter(Boolean))]
-        const knownIds = [...new Set([...uniqueIds, ...(optimisticIds || []).map(String).filter(Boolean)])]
-        if (!workspaceFilter && uniqueIds.length === 0) return
-
-        // Close modal and clear multi-select immediately so frontend stays 100% responsive.
-        const leftMain = knownIds.length > 0 ? leaveIfCurrent(knownIds) : false
-        store.set((s) => ({
-          ...s,
-          modal: null,
-          multiSelect: false,
-          selectedIds: [],
-        }))
-        if (knownIds.length > 0) {
-          removeFromHostSidebar(knownIds)
-        }
-
-        const payload = workspaceFilter
-          ? { workspaceFilter, mode, includeSubagents, stopRunning: Boolean(stopRunning), label }
-          : { sessionIds: uniqueIds, mode, includeSubagents, stopRunning: Boolean(stopRunning), label }
-
-        const dispatch = async () => {
-          if (leftMain) {
-            await new Promise((r) => setTimeout(r, 120))
-          }
-          try {
-            const data = await apiFetch('/jobs', { method: 'POST', body: payload })
-            const job = data?.job
-            if (job && job.id) {
-              trackedJobs.set(job.id, { meta, removedIds: new Set(knownIds) })
-              if (job.status === 'completed' || job.status === 'failed') {
-                applyJobUpdate(job)
-              } else {
-                startJobPolling()
-              }
-            }
-          } catch (error) {
-            const dict = DICT[getLocaleLang(ctx)]
-            // Graceful fallback when running client HMR against a pre-restart host without /jobs.
-            if (error?.status === 404 && !workspaceFilter && uniqueIds.length > 0) {
-              await executeLegacyFallbackSilent({ ids: uniqueIds, mode, includeSubagents, stopRunning })
-              return
-            }
-            if (error?.status === 404 && workspaceFilter) {
-              refreshHostSidebar([])
-              showToast(dict.toastHostRestartNeeded)
-              return
-            }
-            reportStatus({ lastError: `enqueueBackgroundDelete: ${error?.message || error}` })
-            refreshHostSidebar([])
-            showToast(dict.toastError(error?.message || String(error)))
-          }
-        }
-
-        void dispatch()
-      }
-
-      const fetchWorkspacePreview = async (modalSnapshot) => {
+      const updatePreview = (next, debounce = false, quick = false) => {
         const seq = ++previewSeq
-        const days = Number(modalSnapshot.olderThanDays)
-        if (!Number.isFinite(days) || days < 0 || days > 3650) {
-          store.set((s) => s.modal?.kind === 'workspaceAge'
-            ? { ...s, modal: { ...s.modal, loading: false, plan: null, error: '请输入 0–3650 之间的有效天数' } }
-            : s)
-          return
-        }
-        try {
-          const data = await apiFetch('/preview-workspace', {
-            method: 'POST',
-            body: {
-              workspaceFilter: {
-                ungrouped: Boolean(modalSnapshot.ungrouped),
-                workspaceId: modalSnapshot.workspaceId || null,
-                workspacePath: modalSnapshot.workspacePath || null,
-                workspaceTitle: modalSnapshot.displayTitle || null,
-                olderThanDays: days,
-                skipPinned: modalSnapshot.skipPinned !== false,
-                includeArchived: true,
-              },
-              includeSubagents: modalSnapshot.includeSubagents,
-              mode: modalSnapshot.mode,
-            },
-          })
-          if (seq !== previewSeq) return
-          store.set((s) => s.modal?.kind === 'workspaceAge'
-            ? { ...s, modal: { ...s.modal, loading: false, error: null, plan: data.plan || null } }
-            : s)
-        } catch (error) {
-          if (seq !== previewSeq) return
-          const dict = DICT[getLocaleLang(ctx)]
-          const msg = error?.status === 404 ? dict.toastHostRestartNeeded : (error?.message || String(error))
-          store.set((s) => s.modal?.kind === 'workspaceAge'
-            ? { ...s, modal: { ...s.modal, loading: false, plan: null, error: msg } }
-            : s)
-        }
-      }
-
-      const requestWorkspaceClean = async ({
-        ungrouped = false,
-        workspaceId = null,
-        workspacePath = null,
-        displayTitle = null,
-        olderThanDays = 3,
-        custom = false,
-        forceConfirm = false,
-      }) => {
-        try {
-          const dict = DICT[getLocaleLang(ctx)]
-          const settings = store.get().settings || DEFAULT_SETTINGS
-          const mode = settings.deleteMode
-          const includeSubagents = settings.deleteSubagents
-          const labelTitle = displayTitle || (ungrouped ? dict.workspaceUngrouped : (workspacePath ? String(workspacePath).split(/[\\/]/).filter(Boolean).pop() : String(workspaceId || '')))
-          const needConfirm = forceConfirm === true || custom === true || settings.confirmBeforeDelete
-
-          if (!needConfirm) {
-            enqueueBackgroundDelete({
-              workspaceFilter: {
-                ungrouped: Boolean(ungrouped),
-                workspaceId: workspaceId || null,
-                workspacePath: workspacePath || null,
-                workspaceTitle: labelTitle,
-                olderThanDays,
-                skipPinned: true,
-                includeArchived: true,
-              },
-              mode,
-              includeSubagents,
-              stopRunning: false,
-              label: dict.modalWorkspaceScope(labelTitle, olderThanDays),
-              meta: { workspaceLabel: labelTitle, olderThanDays },
-            })
-            return
-          }
-
-          const modalState = {
-            kind: 'workspaceAge',
-            ungrouped: Boolean(ungrouped),
-            workspaceId: workspaceId || null,
-            workspacePath: workspacePath || null,
-            displayTitle: labelTitle,
-            olderThanDays,
-            customDaysInput: String(olderThanDays),
-            skipPinned: true,
-            mode,
-            includeSubagents,
-            loading: true,
-            error: null,
-            plan: null,
-          }
-          store.set({ modal: modalState })
-          await fetchWorkspacePreview(modalState)
-        } catch (error) {
-          const msg = error?.message || String(error)
-          reportStatus({ lastError: `requestWorkspaceClean: ${msg}` })
-          showToast(DICT[getLocaleLang(ctx)].toastError(msg))
-        }
-      }
-
-      const requestDelete = async (ids, options = {}) => {
-        try {
-          const uniqueIds = [...new Set((ids || []).map(String).filter(Boolean))]
-          if (uniqueIds.length === 0) return
-          const settings = store.get().settings || DEFAULT_SETTINGS
-          const mode = options.mode || settings.deleteMode
-          const includeSubagents = typeof options.includeSubagents === 'boolean'
-            ? options.includeSubagents
-            : settings.deleteSubagents
-          const forceConfirm = options.forceConfirm === true || settings.confirmBeforeDelete
-
-          if (!forceConfirm) {
-            enqueueBackgroundDelete({
-              ids: uniqueIds,
-              mode,
-              includeSubagents,
-              stopRunning: false,
-            })
-            return
-          }
-
-          const fallbackTitles = options.fallbackTitles || {}
-          const seq = ++previewSeq
-          store.set({
-            modal: {
-              kind: 'sessions',
-              ids: uniqueIds,
-              mode,
-              includeSubagents,
-              loading: true,
-              error: null,
-              plan: null,
-              fallbackTitles,
-            },
-          })
-
+        clearTimeout(customDaysTimer)
+        const workspace = next.kind === 'workspaceAge'
+        const days = Number(next.customDaysInput)
+        const invalid = workspace && (!String(next.customDaysInput).trim() || !Number.isInteger(days) || days < 0 || days > 3650)
+        const modal = { ...next, plan: null, confirmCount: '', loading: !invalid,
+          error: invalid ? text('请输入 0–3650 之间的整数天数', 'Enter a whole number of days from 0 to 3650') : null }
+        store.set({ modal })
+        if (invalid) return
+        const scan = async () => {
+          const body = { mode: modal.mode, includeSubagents: modal.includeSubagents }
+          if (workspace) {
+            body.scanId = modal.scanId
+            body.workspaceFilter = { ungrouped: modal.ungrouped, workspaceId: modal.workspaceId,
+              workspacePath: modal.workspacePath, workspaceTitle: modal.displayTitle, olderThanDays: days,
+              skipPinned: modal.skipPinned, includeArchived: modal.includeArchived, keepRecent: modal.keepRecent }
+          } else body.sessionIds = modal.ids
           try {
-            const data = await apiFetch('/preview', {
-              method: 'POST',
-              body: { sessionIds: uniqueIds, includeSubagents, mode },
-            })
-            if (seq !== previewSeq) return
-            store.set((s) => s.modal?.kind === 'sessions'
-              ? { ...s, modal: { ...s.modal, loading: false, plan: data.plan || null } }
-              : s)
-          } catch (error) {
-            if (seq !== previewSeq) return
-            store.set((s) => s.modal?.kind === 'sessions'
-              ? { ...s, modal: { ...s.modal, loading: false, error: error?.message || String(error) } }
-              : s)
+            const { plan } = await post(workspace ? '/preview-workspace' : '/preview', body)
+            if (previewSeq !== seq) return
+            if (!Array.isArray(plan?.targets) || !Array.isArray(plan.subagents) || plan.mode !== modal.mode ||
+                plan.includeSubagents !== modal.includeSubagents || plan.totalSessions !== plan.targets.length + plan.subagents.length ||
+                (plan.totalSessions && !plan.planId)) throw new Error(text('无效预览，请重新扫描或重载插件', 'Invalid preview. Rescan or reload the plugin.'))
+            const ready = { ...modal, plan, scanId: plan.scanId, loading: false }
+            store.set({ modal: ready })
+            const first = plan.targets[0]
+            if (quick && plan.totalSessions === 1 && first && !first.pinned && !first.archived && !plan.hasRunning) void submit(ready)
+          } catch (err) {
+            if (previewSeq === seq) store.set({ modal: { ...modal, loading: false, error: err.message } })
           }
-        } catch (error) {
-          const msg = error?.message || String(error)
-          reportStatus({ lastError: `requestDelete: ${msg}` })
-          try { console.warn('[dsh-session-sweep] requestDelete failed:', error) } catch { /* ignore */ }
-          showToast(DICT[getLocaleLang(ctx)].toastError(msg))
         }
+        if (debounce) customDaysTimer = setTimeout(scan, 220)
+        else return scan()
+      }
+      const requestWorkspaceClean = ({ ungrouped, workspaceId, workspacePath, displayTitle, olderThanDays }) => {
+        const settings = store.get().settings
+        return updatePreview({ kind: 'workspaceAge', ungrouped, workspaceId, workspacePath, displayTitle,
+          customDaysInput: String(olderThanDays), skipPinned: true, includeArchived: false,
+          keepRecent: settings.keepRecent ?? 3, mode: settings.deleteMode, includeSubagents: settings.deleteSubagents })
+      }
+      const requestDelete = (ids, options = {}) => {
+        const unique = [...new Set(ids.map(String).filter(Boolean))]
+        if (!unique.length) return
+        const settings = store.get().settings
+        const mode = options.mode || settings.deleteMode
+        const quick = mode === 'recycle' && !settings.confirmBeforeDelete && !options.forceConfirm && unique.length === 1
+        return updatePreview({ kind: 'sessions', ids: unique, mode, fallbackTitles: options.fallbackTitles,
+          includeSubagents: options.includeSubagents ?? settings.deleteSubagents }, false, quick)
       }
 
-      const toggleSelection = (sessionId) => {
-        const id = String(sessionId)
-        store.set((s) => {
-          const exists = s.selectedIds.includes(id)
-          return {
-            ...s,
-            selectedIds: exists ? s.selectedIds.filter((x) => x !== id) : [...s.selectedIds, id],
+      const sidebarRows = () => Array.from(document.querySelectorAll('[data-row-key^="session:"]'))
+      const rowId = row => (row.getAttribute('data-row-key') || '').slice('session:'.length)
+      const protectedItem = (item, settings) => !item || !item.canDeleteOnDisk || item.pinned || item.isRunning ||
+        item.archived || item.hasSchedule || item.recentRank <= (settings.keepRecent ?? 3)
+      let selectionAnchor = null
+      const toggleSelection = (id, range) => {
+        const { selectedIds, sidebarItems, settings } = store.get()
+        const next = new Set(selectedIds)
+        const remove = next.has(id)
+        const ids = range && selectionAnchor ? sidebarRows().map(rowId) : []
+        const from = ids.indexOf(selectionAnchor), to = ids.indexOf(id)
+        if (from >= 0 && to >= 0) {
+          for (const key of ids.slice(Math.min(from, to), Math.max(from, to) + 1)) {
+            if (remove) next.delete(key)
+            else if (!protectedItem(sidebarItems?.get(key), settings)) next.add(key)
           }
-        })
+        } else if (remove) next.delete(id)
+        else next.add(id)
+        selectionAnchor = id
+        store.set({ selectedIds: [...next] })
       }
-
-      const enterMultiSelect = (initialId) => {
-        store.set((s) => ({
-          ...s,
-          multiSelect: true,
-          selectedIds: initialId ? [String(initialId)] : s.selectedIds,
-        }))
+      const enterMultiSelect = initialId => {
+        selectionAnchor = initialId
+        store.set({ multiSelect: true, selectedIds: initialId ? [String(initialId)] : [], sidebarItems: null })
+        apiFetch('/inventory').then(({ items }) => {
+          if (store.get().multiSelect && items) store.set({ sidebarItems: new Map(items.map(it => [it.sessionId, it])) })
+        }).catch(err => showToast(err.message))
       }
-
-      const exitMultiSelect = () => {
-        store.set({ multiSelect: false, selectedIds: [] })
-      }
+      const exitMultiSelect = () => store.set({ multiSelect: false, selectedIds: [], sidebarItems: null })
 
       let shiftHeld = false
       const trackKeys = () => {
@@ -1431,7 +1255,7 @@ window.__ModuleLoader__.load({
           if (ev.key === 'Escape') {
             const st = store.get()
             if (st.modal) {
-              store.set({ modal: null })
+              closePreview()
             } else if (st.multiSelect) {
               exitMultiSelect()
             }
@@ -1451,70 +1275,64 @@ window.__ModuleLoader__.load({
 
       const installMultiSelectDomController = () => {
         if (typeof document === 'undefined') return () => {}
-
-        const cleanupDom = () => {
-          for (const box of document.querySelectorAll('input.dsc-row-checkbox')) {
-            box.remove()
+        let observer, frame, previous
+        const sync = () => {
+          frame = null
+          const { selectedIds, multiSelect, sidebarItems, settings } = store.get()
+          if (!multiSelect) return
+          const selected = new Set(selectedIds)
+          const rows = sidebarRows()
+          // Legacy hosts expose a menu slot but no per-row selection slot. Scope
+          // observation to the shared list, never the streaming conversation.
+          let root = rows[0]?.parentElement
+          while (root && !root.contains(rows.at(-1))) root = root.parentElement
+          if (root && root !== document.body && root !== document.documentElement) {
+            observer.disconnect()
+            observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-row-key'] })
           }
-        }
-
-        const syncDom = () => {
-          const { multiSelect, selectedIds } = store.get()
-          if (!multiSelect) {
-            cleanupDom()
-            return
-          }
-          const selectedSet = new Set(selectedIds)
-          const rows = document.querySelectorAll('[data-row-key^="session:"]')
           for (const row of rows) {
-            const rawKey = row.getAttribute('data-row-key') || ''
-            const sessionId = rawKey.slice('session:'.length)
-            if (!sessionId) continue
+            const id = rowId(row)
             let box = row.querySelector(':scope > input.dsc-row-checkbox')
             if (!box) {
               box = document.createElement('input')
               box.type = 'checkbox'
               box.className = 'dsc-row-checkbox'
-              box.dataset.dscSessionId = sessionId
-              box.addEventListener('click', (ev) => {
-                ev.stopPropagation()
-                toggleSelection(sessionId)
-              })
+              box.addEventListener('click', ev => { ev.stopPropagation(); toggleSelection(rowId(row), ev.shiftKey) })
               row.prepend(box)
             }
-            box.checked = selectedSet.has(sessionId)
+            const item = sidebarItems?.get(id)
+            box.checked = selected.has(id)
+            box.title = (item && protectedItem(item, settings) ? text('全选跳过 · ', 'Excluded from select all · ') : '') + (item?.title || id)
+            box.setAttribute('aria-label', box.title)
           }
         }
-
-        const onCaptureClick = (ev) => {
-          if (!store.get().multiSelect) return
-          const target = ev.target
-          if (!(target instanceof Element)) return
-          if (target.classList.contains('dsc-row-checkbox')) return
-          const row = target.closest('[data-row-key^="session:"]')
-          if (!row) return
-          if (target.closest('button')) return
-          const sessionId = (row.getAttribute('data-row-key') || '').slice('session:'.length)
-          if (!sessionId) return
+        const schedule = () => { if (frame == null) frame = window.requestAnimationFrame(sync) }
+        const capture = ev => {
+          const row = ev.target.closest?.('[data-row-key^="session:"]')
+          if (!row || ev.target.closest('button, input')) return
           ev.preventDefault()
           ev.stopPropagation()
-          toggleSelection(sessionId)
+          toggleSelection(rowId(row), ev.shiftKey)
         }
-
-        const observer = new MutationObserver(() => {
-          if (store.get().multiSelect) syncDom()
+        const stop = () => {
+          observer?.disconnect()
+          observer = null
+          if (frame != null) window.cancelAnimationFrame(frame)
+          frame = null
+          document.removeEventListener('click', capture, true)
+          for (const box of document.querySelectorAll('input.dsc-row-checkbox')) box.remove()
+        }
+        const unsub = store.subscribe(() => {
+          const st = store.get()
+          if (st.multiSelect && !observer) {
+            observer = new MutationObserver(schedule)
+            document.addEventListener('click', capture, true)
+            schedule()
+          } else if (!st.multiSelect && observer) stop()
+          else if (observer && (previous?.selectedIds !== st.selectedIds || previous?.sidebarItems !== st.sidebarItems)) schedule()
+          previous = st
         })
-        observer.observe(document.body, { childList: true, subtree: true })
-
-        const unsub = store.subscribe(syncDom)
-        document.addEventListener('click', onCaptureClick, true)
-
-        return () => {
-          observer.disconnect()
-          unsub()
-          document.removeEventListener('click', onCaptureClick, true)
-          cleanupDom()
-        }
+        return () => { unsub(); stop() }
       }
 
       const installUngroupedContextMenuController = () => {
@@ -1580,22 +1398,59 @@ window.__ModuleLoader__.load({
 
       function SidebarMultiSelectBar({ wide }) {
         const state = useSyncExternalStore(store.subscribe, store.get)
-        if (!state.multiSelect || wide === false) return null
+        if (!state.multiSelect) return null
         const dict = DICT[getLocaleLang(ctx)]
-        const count = state.selectedIds.length
-
+        if (wide === false) return h('button', { className: 'dsc-btn', title: dict.menuExitMultiSelect, onClick: exitMultiSelect }, '×')
+        const selected = new Set(state.selectedIds)
+        const choose = invert => {
+          const next = new Set(selected)
+          for (const id of sidebarRows().map(rowId)) {
+            if (invert && selected.has(id)) next.delete(id)
+            else if (!protectedItem(state.sidebarItems?.get(id), state.settings)) next.add(id)
+          }
+          store.set({ selectedIds: [...next] })
+        }
+        const bytes = state.selectedIds.reduce((n, id) => n + cleanupBytes(state.sidebarItems?.get(id), state.settings), 0)
         return h('div', { className: 'dsc-footer-bar', 'data-dsc-batch-bar': '' },
-          h('span', { className: 'dsc-footer-count' }, dict.multiSelected(count)),
+          h('span', { className: 'dsc-footer-count' }, dict.multiSelected(selected.size), state.sidebarItems && ` · ${formatBytes(bytes)}`),
+          h('button', { type: 'button', className: 'dsc-btn', onClick: exitMultiSelect }, dict.cancel),
           h('div', { className: 'dsc-footer-actions' },
-            h('button', { type: 'button', className: 'dsc-btn', onClick: exitMultiSelect }, dict.cancel),
-            h('button', {
-              type: 'button',
-              className: 'dsc-btn dsc-danger-btn',
-              disabled: count === 0,
-              onClick: () => requestDelete(state.selectedIds, { forceConfirm: true }),
-            }, dict.delete),
-          ),
-        )
+            h('button', { className: 'dsc-btn', disabled: !state.sidebarItems, onClick: () => choose(false) }, text('全选可见', 'Visible')),
+            h('button', { className: 'dsc-btn', disabled: !state.sidebarItems, onClick: () => choose(true) }, text('反选', 'Invert')),
+            h('button', { type: 'button', className: 'dsc-btn dsc-danger-btn', disabled: !selected.size,
+              onClick: () => requestDelete(state.selectedIds, { forceConfirm: true }) },
+              state.settings.deleteMode === 'permanent' ? text('永久删除', 'Delete') : text('移入回收站', 'Trash'))))
+      }
+
+      function JobProgress({ job, compact = false }) {
+        const queued = job.status === 'queued'
+        const seconds = queued && job.undoUntil ? Math.max(0, Math.ceil((job.undoUntil - Date.now()) / 1000)) : 0
+        const name = job.label || job.id
+        const mode = job.mode === 'permanent' ? text('永久删除', 'Delete permanently') : text('移入回收站', 'Move to trash')
+        const phase = seconds ? text(`可撤销 ${seconds} 秒`, `Undo for ${seconds}s`) : queued ? text('等待中', 'Queued') : text('进行中', 'Running')
+        const cancel = queued ? text('撤销', 'Undo') : text('取消剩余', 'Cancel remaining')
+        return h('div', { className: 'dsc-job' },
+          !compact && h('span', { className: 'dsc-job-name', title: name }, name),
+          h('div', { className: 'dsc-controls' },
+            h('span', null, `${mode} · ${phase} · ${job.completedSteps}/${job.totalSteps}`),
+            h('progress', { 'aria-label': `${mode} · ${name}`, max: job.totalSteps || 1, value: job.completedSteps || 0 }),
+            h('button', { className: 'dsc-btn', type: 'button', 'aria-label': `${cancel} · ${name}`, onClick: () => cancelJob(job.id) }, cancel)))
+      }
+
+      function CleanupProgress() {
+        const state = useSyncExternalStore(store.subscribe, store.get)
+        useEffect(() => {
+          let alive = true
+          // Reconnect on reload, including during the 10-second undo window.
+          apiFetch('/jobs').then(({ jobs }) => { if (alive && jobs) syncHistory(jobs) }).catch(() => {})
+          apiFetch('/recovery').then(({ items }) => {
+            if (alive && items?.length) showToast(text('有未完成的回收，请在「设置 → 会话清理」检查恢复项', 'Check Settings → Session Cleanup for incomplete transfers.'))
+          }).catch(() => {})
+          return () => { alive = false }
+        }, [])
+        const active = state.jobs.filter(activeJob)
+        if (state.modal || !active.length) return null
+        return h('div', { className: 'dsc-toast dsc-progress' }, active.map(job => h(JobProgress, { key: job.id, job })))
       }
 
       function ConfirmOverlay() {
@@ -1610,283 +1465,68 @@ window.__ModuleLoader__.load({
           }
         }, [])
 
-        const onToggleSubagents = async (checked) => {
-          if (!modal) return
-          if (modal.kind === 'workspaceAge') {
-            const nextModal = { ...modal, includeSubagents: checked, loading: true, error: null }
-            store.set({ modal: nextModal })
-            await fetchWorkspacePreview(nextModal)
-            return
-          }
-          const seq = ++previewSeq
-          store.set((s) => s.modal ? { ...s, modal: { ...s.modal, includeSubagents: checked, loading: true } } : s)
-          try {
-            const data = await apiFetch('/preview', {
-              method: 'POST',
-              body: { sessionIds: modal.ids, includeSubagents: checked, mode: modal.mode },
-            })
-            if (seq !== previewSeq) return
-            store.set((s) => s.modal ? { ...s, modal: { ...s.modal, loading: false, plan: data.plan || null } } : s)
-          } catch (error) {
-            if (seq !== previewSeq) return
-            store.set((s) => s.modal ? { ...s, modal: { ...s.modal, loading: false, error: error?.message || String(error) } } : s)
-          }
-        }
-
-        const onToggleSkipPinned = async (checked) => {
-          if (!modal || modal.kind !== 'workspaceAge') return
-          const nextModal = { ...modal, skipPinned: checked, loading: true, error: null }
-          store.set({ modal: nextModal })
-          await fetchWorkspacePreview(nextModal)
-        }
-
-        const onSelectPresetDays = async (days) => {
-          if (!modal || modal.kind !== 'workspaceAge') return
-          if (customDaysTimer) {
-            clearTimeout(customDaysTimer)
-            customDaysTimer = null
-          }
-          const nextModal = {
-            ...modal,
-            olderThanDays: days,
-            customDaysInput: String(days),
-            loading: true,
-            error: null,
-          }
-          store.set({ modal: nextModal })
-          await fetchWorkspacePreview(nextModal)
-        }
-
-        const onCustomDaysChange = (raw) => {
-          if (!modal || modal.kind !== 'workspaceAge') return
-          const trimmed = String(raw).trim()
-          const parsed = trimmed === '' ? Number.NaN : Number(trimmed)
-          const valid = Number.isFinite(parsed) && parsed >= 0 && parsed <= 3650
-          const nextModal = {
-            ...modal,
-            customDaysInput: raw,
-            olderThanDays: valid ? parsed : modal.olderThanDays,
-            loading: valid,
-            error: valid ? null : '请输入 0–3650 之间的天数',
-          }
-          store.set({ modal: nextModal })
-          if (customDaysTimer) clearTimeout(customDaysTimer)
-          if (valid) {
-            customDaysTimer = setTimeout(() => {
-              customDaysTimer = null
-              const cur = store.get().modal
-              if (cur && cur.kind === 'workspaceAge') {
-                void fetchWorkspacePreview(cur)
-              }
-            }, 220)
-          }
-        }
-
-        const onClose = () => {
-          store.set({ modal: null })
-        }
-
-        const onConfirm = () => {
-          if (!modal || modal.loading) return
-          if (modal.kind === 'workspaceAge') {
-            const matchedTargets = modal.plan?.targets || []
-            if (matchedTargets.length === 0) return
-            enqueueBackgroundDelete({
-              workspaceFilter: {
-                ungrouped: Boolean(modal.ungrouped),
-                workspaceId: modal.workspaceId || null,
-                workspacePath: modal.workspacePath || null,
-                workspaceTitle: modal.displayTitle || null,
-                olderThanDays: modal.olderThanDays,
-                skipPinned: modal.skipPinned !== false,
-                includeArchived: true,
-              },
-              optimisticIds: matchedTargets.map((t) => t.sessionId),
-              mode: modal.mode,
-              includeSubagents: modal.includeSubagents,
-              stopRunning: false,
-              label: dict.modalWorkspaceScope(modal.displayTitle, modal.olderThanDays),
-              meta: { workspaceLabel: modal.displayTitle, olderThanDays: modal.olderThanDays },
-            })
-            return
-          }
-          enqueueBackgroundDelete({
-            ids: modal.ids,
-            mode: modal.mode,
-            includeSubagents: modal.includeSubagents,
-            stopRunning: Boolean(modal.plan?.hasRunning),
-          })
-        }
-
-        let modalNode = null
-        if (modal) {
-          const isPermanent = modal.mode === 'permanent'
-          const isWorkspaceAge = modal.kind === 'workspaceAge'
-          const plan = modal.plan
-          const sizeText = plan ? formatBytes(plan.totalBytes) : '…'
-          const subCount = plan?.subagents?.length || 0
-          const subBytes = (plan?.subagents || []).reduce((acc, x) => acc + (x.sizeBytes || 0), 0)
-          const hasRunning = Boolean(plan?.hasRunning)
-          const matchedTargets = plan?.targets || []
-          const skippedPinnedCount = Number(plan?.skippedPinnedCount || 0)
-          const skippedRunningCount = Number(plan?.skippedRunningCount || 0)
-
-          const modalTitle = isWorkspaceAge
-            ? (isPermanent ? dict.modalTitleWorkspacePermanent : dict.modalTitleWorkspaceRecycle)
-            : (isPermanent ? dict.modalTitlePermanent : dict.modalTitleRecycle)
-          const modalDesc = isWorkspaceAge
-            ? (isPermanent ? dict.modalDescWorkspacePermanent : dict.modalDescWorkspaceRecycle)
-            : (isPermanent ? dict.modalDescPermanent : dict.modalDescRecycle)
-
-          const confirmLabel = hasRunning && !isWorkspaceAge
-            ? dict.modalStopAndDelete
-            : isPermanent
-              ? dict.modalConfirmPermanent
-              : dict.modalConfirmRecycle
-
-          const isSingle = !isWorkspaceAge && modal.ids.length === 1
-          const singleId = !isWorkspaceAge ? modal.ids[0] : ''
-          const singleTitle = !isWorkspaceAge
-            ? (plan?.targets?.[0]?.title || modal.fallbackTitles?.[singleId] || dict.untitled)
-            : ''
-          const parsedCustomDays = Number(String(modal.customDaysInput ?? '').trim())
-          const invalidCustomDays = isWorkspaceAge && (!Number.isFinite(parsedCustomDays) || parsedCustomDays < 0 || parsedCustomDays > 3650)
-          const confirmDisabled = modal.loading || (isWorkspaceAge && (matchedTargets.length === 0 || invalidCustomDays))
-
-          modalNode = h('div', {
-            className: 'dsc-backdrop',
-            role: 'presentation',
-            onClick: (ev) => { if (ev.target === ev.currentTarget) onClose() },
-          },
-          h('div', {
-            className: 'dsc-modal',
-            role: 'dialog',
-            'aria-modal': 'true',
-            'aria-label': modalTitle,
-          },
+        const { plan } = modal || {}
+        const permanent = modal?.mode === 'permanent'
+        const workspace = modal?.kind === 'workspaceAge'
+        const count = plan?.totalSessions || 0
+        const change = (patch, debounce) => updatePreview({ ...modal, ...patch }, debounce)
+        const check = (key, label) => h('label', { className: 'dsc-modal-check' },
+          h('input', { type: 'checkbox', checked: modal[key], onChange: ev => change({ [key]: ev.target.checked }) }), label)
+        const title = permanent ? dict.modalTitlePermanent : dict.modalTitleRecycle
+        const exclusions = plan ? [
+          [plan.skippedPinnedCount, text('置顶', 'pinned')], [plan.skippedArchivedCount, dict.badgeArchived],
+          [plan.skippedRunningCount, dict.badgeRunning], [plan.skippedRecentCount, text('最近保留', 'recent')],
+          [plan.skippedScheduledCount, text('定时任务', 'scheduled')], [plan.skippedMissingCount, text('日志不可用', 'unavailable')],
+        ].filter(([n]) => n).map(([n, key]) => `${key} ${n}`).join(' · ') : ''
+        const modalNode = modal && h('div', { className: 'dsc-backdrop', role: 'presentation',
+          onClick: ev => { if (ev.target === ev.currentTarget) closePreview() } },
+          h('div', { className: 'dsc-modal', role: 'dialog', 'aria-modal': true, 'aria-label': title,
+            onKeyDown: ev => {
+              if (ev.key === 'Escape') { ev.stopPropagation(); closePreview(); return }
+              if (ev.key !== 'Tab') return
+              const nodes = ev.currentTarget.querySelectorAll('button:enabled,input:enabled,summary,select')
+              const last = nodes[nodes.length - 1]
+              if (ev.shiftKey && ev.target === nodes[0]) { ev.preventDefault(); last.focus() }
+              if (!ev.shiftKey && ev.target === last) { ev.preventDefault(); nodes[0].focus() }
+            } },
             h('div', { className: 'dsc-modal-header' },
-              h('h3', { className: 'dsc-modal-title' }, modalTitle),
-              h('button', {
-                type: 'button',
-                className: 'dsc-modal-close',
-                'aria-label': dict.close,
-                onClick: onClose,
-              }, '×'),
-            ),
-            h('p', { className: 'dsc-modal-desc' }, modalDesc),
-            isWorkspaceAge
-              ? h('div', { className: 'dsc-age-controls' },
-                h('div', { className: 'dsc-pills' },
-                  WORKSPACE_AGE_PRESETS.map((d) => h('button', {
-                    key: d,
-                    type: 'button',
-                    className: `dsc-pill ${!invalidCustomDays && modal.olderThanDays === d ? 'dsc-pill-active' : ''}`,
-                    onClick: () => onSelectPresetDays(d),
-                  }, dict.menuOlderThan(d))),
-                ),
-                h('label', { className: 'dsc-custom-days' },
-                  h('span', null, dict.modalCustomDaysLabel),
-                  h('input', {
-                    type: 'number',
-                    min: 0,
-                    max: 3650,
-                    step: 1,
-                    className: 'dsc-days-input',
-                    value: modal.customDaysInput ?? String(modal.olderThanDays),
-                    onChange: (ev) => onCustomDaysChange(ev.target.value),
-                  }),
-                  h('span', null, dict.modalCustomDaysUnit),
-                ),
-              )
-              : null,
-            h('div', { className: 'dsc-modal-box' },
-              isWorkspaceAge
-                ? h(Fragment, null,
-                  h('div', { className: 'dsc-modal-target-title' }, dict.modalWorkspaceScope(modal.displayTitle, modal.olderThanDays)),
-                  modal.loading
-                    ? h('div', { className: 'dsc-modal-muted' }, dict.modalScanning)
-                    : matchedTargets.length === 0
-                      ? h('div', { className: 'dsc-modal-muted' }, dict.modalNoMatches(modal.displayTitle, modal.olderThanDays))
-                      : h(Fragment, null,
-                        h('div', { className: 'dsc-modal-muted' }, dict.modalBatchSummary(matchedTargets.length, sizeText)),
-                        h('ul', { className: 'dsc-modal-list' },
-                          matchedTargets.slice(0, 8).map((item) => h('li', { key: item.sessionId },
-                            `${item.title || dict.untitled} (${formatRelativeTime(item.lastActiveMs, dict)} · ${formatBytes(item.sizeBytes)})`,
-                          )),
-                          matchedTargets.length > 8
-                            ? h('li', { key: '__more' }, `… +${matchedTargets.length - 8}`)
-                            : null,
-                        ),
-                      ),
-                  skippedPinnedCount > 0 || skippedRunningCount > 0
-                    ? h('div', { className: 'dsc-modal-muted' }, [
-                      skippedPinnedCount > 0 ? dict.modalSkippedPinned(skippedPinnedCount) : null,
-                      skippedRunningCount > 0 ? dict.modalSkippedRunning(skippedRunningCount) : null,
-                    ].filter(Boolean).join(' · '))
-                    : null,
-                )
-                : isSingle
-                  ? h(Fragment, null,
-                    h('div', { className: 'dsc-modal-target-title' }, singleTitle),
-                    h('div', { className: 'dsc-modal-muted' }, `${singleId} · ${dict.modalSingleSize(sizeText)}`),
-                  )
-                  : h(Fragment, null,
-                    h('div', { className: 'dsc-modal-target-title' }, dict.modalBatchSummary(modal.ids.length, sizeText)),
-                    plan?.targets?.length
-                      ? h('ul', { className: 'dsc-modal-list' },
-                        plan.targets.slice(0, 8).map((item) => h('li', { key: item.sessionId },
-                          `${item.title || dict.untitled} (${formatBytes(item.sizeBytes)})`,
-                        )),
-                        plan.targets.length > 8
-                          ? h('li', { key: '__more' }, `… +${plan.targets.length - 8}`)
-                          : null,
-                      )
-                      : null,
-                  ),
-            ),
-            subCount > 0
-              ? h('div', { className: 'dsc-modal-muted' }, dict.modalSubagentNotice(subCount, formatBytes(subBytes)))
-              : null,
-            isWorkspaceAge
-              ? h('label', { className: 'dsc-modal-check' },
-                h('input', {
-                  type: 'checkbox',
-                  checked: modal.skipPinned !== false,
-                  onChange: (ev) => onToggleSkipPinned(ev.target.checked),
-                }),
-                h('span', null, dict.modalSkipPinned),
-              )
-              : null,
-            h('label', { className: 'dsc-modal-check' },
-              h('input', {
-                type: 'checkbox',
-                checked: modal.includeSubagents,
-                onChange: (ev) => onToggleSubagents(ev.target.checked),
-              }),
-              h('span', null, dict.modalIncludeSubagents),
-            ),
-            hasRunning && !isWorkspaceAge
-              ? h('div', { className: 'dsc-modal-warn' }, dict.modalRunningWarn(plan?.runningIds?.length || 1))
-              : null,
-            modal.error
-              ? h('div', { className: 'dsc-modal-warn' }, modal.error)
-              : null,
-            h('div', { className: 'dsc-modal-muted' }, dict.modalSafeNote),
+              h('h3', { className: 'dsc-modal-title' }, title, count ? ` · ${count}` : ''),
+              h('button', { type: 'button', className: 'dsc-modal-close', 'aria-label': dict.close, onClick: closePreview }, '×')),
+            h('p', { className: permanent ? 'dsc-modal-warn' : 'dsc-modal-desc' }, permanent ? dict.modalDescPermanent : dict.prefRecycleDescOn),
+            workspace && h('div', { className: 'dsc-age-controls' },
+              h('strong', null, modal.displayTitle || dict.workspaceUngrouped),
+              h('div', { className: 'dsc-pills' }, WORKSPACE_AGE_PRESETS.map(d => h('button', {
+                key: d, type: 'button', className: `dsc-pill ${modal.customDaysInput === String(d) ? 'dsc-pill-active' : ''}`,
+                onClick: () => change({ customDaysInput: String(d) }) }, dict.menuOlderThan(d)))),
+              h('label', { className: 'dsc-custom-days' }, dict.modalCustomDaysLabel,
+                h('input', { type: 'number', min: 0, max: 3650, step: 1, className: 'dsc-days-input',
+                  value: modal.customDaysInput, onChange: ev => change({ customDaysInput: ev.target.value }, true) }), dict.modalCustomDaysUnit),
+              check('skipPinned', dict.modalSkipPinned), check('includeArchived', text('包含已归档会话', 'Include archived sessions')),
+              h('label', { className: 'dsc-custom-days' }, text('保留最近会话', 'Keep most recent'),
+                h('select', { className: 'dsc-select', value: modal.keepRecent, onChange: ev => change({ keepRecent: Number(ev.target.value) }) },
+                  [...new Set([0, 1, 3, 5, 10, modal.keepRecent])].map(n => h('option', { key: n, value: n }, n))))),
+            check('includeSubagents', dict.modalIncludeSubagents),
+            modal.loading && h('div', { className: 'dsc-modal-muted', role: 'status' }, dict.modalScanning),
+            modal.error && h('div', { className: 'dsc-modal-warn', role: 'alert' }, modal.error),
+            plan && h('div', { className: 'dsc-modal-box' },
+              h('div', { className: 'dsc-modal-target-title' }, count ?
+                `${text('会话', 'Sessions')} ${plan.targets.length} · ${text('子代理', 'Subagents')} ${plan.subagents.length} · ${text('合计', 'Total')} ${formatBytes(plan.totalBytes)}` : dict.emptyList),
+              exclusions && h('div', { className: 'dsc-modal-muted' }, `${text('已跳过', 'Excluded')}: ${exclusions}`),
+              count > 0 && h('details', { open: count <= 5 }, h('summary', null, text('查看完整清单', 'Review all sessions')),
+                h('ul', { className: 'dsc-modal-list' }, [...plan.targets, ...plan.subagents].map((it, i) =>
+                  h('li', { key: it.sessionId, title: it.sessionId }, [i >= plan.targets.length ? '↳' : '',
+                    it.title || modal.fallbackTitles?.[it.sessionId] || it.sessionId, it.workspaceTitle,
+                    it.pinned && text('置顶', 'Pinned'), it.archived && dict.badgeArchived, formatBytes(it.sizeBytes)].filter(Boolean).join(' · ')))))),
+            plan?.hasRunning && h('div', { className: 'dsc-modal-warn' }, dict.modalRunningWarn(plan.runningIds.length)),
+            permanent && count > 0 && h('label', { className: 'dsc-custom-days' }, text(`输入 ${count} 确认永久删除`, `Enter ${count} to delete permanently`),
+              h('input', { className: 'dsc-days-input', inputMode: 'numeric', value: modal.confirmCount,
+                onChange: ev => { if (store.get().modal === modal) store.set({ modal: { ...modal, confirmCount: ev.target.value } }) } })),
             h('div', { className: 'dsc-modal-footer' },
-              h('button', {
-                type: 'button',
-                className: 'dsc-btn dsc-btn-lg',
-                onClick: onClose,
-              }, dict.cancel),
-              h('button', {
-                type: 'button',
-                className: 'dsc-btn dsc-btn-lg dsc-danger-btn',
-                disabled: confirmDisabled,
-                onClick: onConfirm,
-              }, confirmLabel),
-            ),
-          ))
-        }
+              !modal.loading && h('button', { type: 'button', className: 'dsc-btn dsc-btn-lg', onClick: () => change({ scanId: null }) }, text('重新扫描', 'Rescan')),
+              h('button', { type: 'button', className: 'dsc-btn dsc-btn-lg', autoFocus: true, onClick: closePreview }, dict.cancel),
+              h('button', { type: 'button', className: `dsc-btn dsc-btn-lg dsc-danger-btn ${permanent ? 'dsc-permanent' : ''}`,
+                disabled: !canConfirm(modal), onClick: () => submit(modal) },
+                plan?.hasRunning ? dict.modalStopAndDelete : permanent ? dict.modalConfirmPermanent : dict.modalConfirmRecycle, count ? ` · ${count}` : ''))))
 
         const toastNode = toast
           ? h('div', {
@@ -1927,27 +1567,82 @@ window.__ModuleLoader__.load({
         const [sortBy, setSortBy] = useState('size')
         const [picked, setPicked] = useState(() => new Set())
 
-        const fetchInventory = useCallback(async () => {
+        const [generation, setGeneration] = useState(0)
+        const [pending, setPending] = useState(0)
+        const [recovery, setRecovery] = useState([])
+        const [restoring, setRestoring] = useState(null)
+        const [largeMB, setLargeMB] = useState(10)
+        const [page, setPage] = useState(0)
+        const anchor = React.useRef(null)
+        const fetchInventory = () => setGeneration(v => v + 1)
+        useEffect(() => {
+          let alive = true, timer, previousPending = Infinity
+          const load = async (background = false) => {
+            try {
+              const data = await apiFetch('/inventory')
+              if (!alive) return
+              setItems(data.items)
+              setStorage(data.storage)
+              setPending(data.emptyPendingCount || 0)
+              if (!background) setPicked(new Set())
+              if (data.emptyPendingCount > 0 && data.emptyPendingCount < previousPending) {
+                previousPending = data.emptyPendingCount
+                timer = setTimeout(() => load(true), 800)
+              }
+            } catch (err) {
+              if (alive) setError(err.message)
+            } finally { if (alive) setLoading(false) }
+          }
           setLoading(true)
           setError(null)
-          try {
-            const data = await apiFetch('/inventory')
-            setItems(Array.isArray(data.items) ? data.items : [])
-            setStorage(data.storage || null)
-            if (data.settings) {
-              store.set({ settings: data.settings, platform: data.platform || 'win32' })
-            }
-            setPicked(new Set())
-          } catch (err) {
-            setError(err?.message || String(err))
-          } finally {
-            setLoading(false)
-          }
-        }, [])
+          load()
+          apiFetch('/recovery').then(data => { if (alive) setRecovery(data.items || []) })
+            .catch(err => { if (alive) setError(err.message) })
+          return () => { alive = false; clearTimeout(timer) }
+        }, [generation, inventoryVersion])
 
         useEffect(() => {
-          fetchInventory()
-        }, [fetchInventory, inventoryVersion])
+          let alive = true
+          apiFetch('/jobs').then(({ jobs }) => {
+            if (!alive || !jobs) return
+            syncHistory(jobs)
+          }).catch(err => { if (alive) setError(err.message) })
+          return () => { alive = false }
+        }, [generation])
+        const restore = async id => {
+          setRestoring(id)
+          try {
+            const result = await post('/recovery/restore', { id })
+            showToast(result.warning || text('会话已恢复', 'Session restored'))
+            refreshHostSidebar([])
+            fetchInventory()
+          } catch (err) { setError(err.message) }
+          finally { setRestoring(null) }
+        }
+        const breakdown = useMemo(() => {
+          const parts = [0, 0, 0]
+          for (const item of items) {
+            parts[item.isSubagent ? 1 : 0] += item.dirBytes || 0
+            parts[2] += item.cacheBytes || 0
+          }
+          return [text('主会话', 'Sessions'), text('子代理', 'Subagents'), text('缓存', 'Cache')].map((label, i) => ({
+            label, bytes: parts[i], color: ['var(--dsw-alias-brand-primary)', 'var(--dsw-alias-state-success-primary)', 'var(--dsw-alias-label-secondary)'][i],
+          }))
+        }, [items, dict])
+        const summaries = useMemo(() => {
+          const groups = { stale: [0, 0], empty: [0, 0], large: [0, 0], archived: [0, 0] }
+          const cutoff = Date.now() - settings.staleDays * 86400000
+          for (const it of items) {
+            if (it.isSubagent) continue
+            const bytes = cleanupBytes(it, settings)
+            const add = key => { groups[key][0]++; groups[key][1] += bytes }
+            if (it.lastActiveMs > 0 && it.lastActiveMs < cutoff) add('stale')
+            if (it.isEmpty) add('empty')
+            if (it.archived) add('archived')
+            if (bytes >= largeMB * 1048576) add('large')
+          }
+          return groups
+        }, [items, largeMB, settings.staleDays, settings.deleteSubagents])
 
         const visibleItems = useMemo(() => {
           const staleCutoff = Date.now() - (settings.staleDays || 30) * 24 * 60 * 60 * 1000
@@ -1965,7 +1660,7 @@ window.__ModuleLoader__.load({
             } else if (filter === 'archived') {
               if (!item.archived) return false
             } else if (filter === 'large') {
-              if ((item.totalSizeBytes || item.sizeBytes || 0) < 1024 * 1024) return false
+              if (cleanupBytes(item, settings) < largeMB * 1048576) return false
             }
             if (needle) {
               const hay = `${item.title || ''} ${item.sessionId} ${item.workspaceTitle || ''} ${item.workspacePath || ''}`.toLowerCase()
@@ -1978,12 +1673,12 @@ window.__ModuleLoader__.load({
             if (sortBy === 'oldest') return (a.lastActiveMs - b.lastActiveMs) || a.sessionId.localeCompare(b.sessionId)
             if (sortBy === 'newest') return (b.lastActiveMs - a.lastActiveMs) || a.sessionId.localeCompare(b.sessionId)
             if (sortBy === 'title') return String(a.title || a.sessionId).localeCompare(String(b.title || b.sessionId))
-            const sa = a.totalSizeBytes ?? a.sizeBytes ?? 0
-            const sb = b.totalSizeBytes ?? b.sizeBytes ?? 0
+            const sa = cleanupBytes(a, settings)
+            const sb = cleanupBytes(b, settings)
             return (sb - sa) || (b.lastActiveMs - a.lastActiveMs)
           })
           return list
-        }, [items, filter, workspaceKey, search, sortBy, settings.staleDays])
+        }, [items, filter, workspaceKey, search, sortBy, settings.staleDays, settings.deleteSubagents, largeMB])
 
         const pickedList = useMemo(() => {
           const byId = new Map(items.map((it) => [it.sessionId, it]))
@@ -1993,45 +1688,62 @@ window.__ModuleLoader__.load({
             const it = byId.get(id)
             if (!it) continue
             ids.push(id)
-            bytes += settings.deleteSubagents ? (it.totalSizeBytes ?? it.sizeBytes ?? 0) : (it.sizeBytes ?? 0)
+            bytes += cleanupBytes(it, settings)
           }
           return { ids, bytes }
         }, [picked, items, settings.deleteSubagents])
 
-        const allVisiblePicked = visibleItems.length > 0 && visibleItems.every((it) => picked.has(it.sessionId))
-
-        const toggleAllVisible = () => {
-          setPicked((prev) => {
+        const visibleIds = new Set(visibleItems.map(it => it.sessionId))
+        const hidden = pickedList.ids.filter(id => !visibleIds.has(id)).length
+        const eligible = visibleItems.filter(it => !protectedItem(it, settings))
+        const allVisiblePicked = eligible.length > 0 && eligible.every(it => picked.has(it.sessionId))
+        const toggleAllVisible = () => setPicked(prev => {
+          const next = new Set(prev)
+          for (const it of eligible) {
+            if (allVisiblePicked) next.delete(it.sessionId)
+            else next.add(it.sessionId)
+          }
+          return next
+        })
+        const toggleRow = (id, range) => {
+          const a = range ? visibleItems.findIndex(it => it.sessionId === anchor.current) : -1
+          const b = visibleItems.findIndex(it => it.sessionId === id)
+          anchor.current = id
+          setPicked(prev => {
             const next = new Set(prev)
-            if (allVisiblePicked) {
-              for (const it of visibleItems) next.delete(it.sessionId)
-            } else {
-              for (const it of visibleItems) next.add(it.sessionId)
-            }
-            return next
-          })
-        }
-
-        const toggleRow = (id) => {
-          setPicked((prev) => {
-            const next = new Set(prev)
-            if (next.has(id)) next.delete(id)
+            const remove = next.has(id)
+            if (a >= 0 && b >= 0) {
+              for (const it of visibleItems.slice(Math.min(a, b), Math.max(a, b) + 1)) {
+                if (remove) next.delete(it.sessionId)
+                else if (!protectedItem(it, settings)) next.add(it.sessionId)
+              }
+            } else if (remove) next.delete(id)
             else next.add(id)
             return next
           })
         }
+        const pageSize = 60
+        const pageCount = Math.ceil(visibleItems.length / pageSize)
+        const currentPage = Math.max(0, Math.min(pageCount - 1, page))
+        useEffect(() => { setPage(0); anchor.current = null }, [filter, workspaceKey, search, largeMB, sortBy])
 
         const filterPills = [
           { id: 'all', label: dict.filterAll },
           { id: 'stale', label: dict.filterStale(settings.staleDays) },
           { id: 'empty', label: dict.filterEmpty },
-          { id: 'large', label: dict.filterLarge },
+          { id: 'large', label: `≥ ${largeMB} MB` },
           { id: 'archived', label: dict.filterArchived },
         ]
 
         const workspaces = storage?.workspaces || []
 
-        return h('div', { className: 'dsc-settings' },
+        return h('div', { className: 'dsc-settings', tabIndex: -1,
+          onKeyDown: ev => {
+            if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'a' && !ev.target.closest('input,textarea,select,[contenteditable]')) {
+              ev.preventDefault()
+              if (!allVisiblePicked) toggleAllVisible()
+            }
+          } },
           h('div', { className: 'dsc-header' },
             h('div', null,
               h('h2', { className: 'dsc-heading' }, dict.title),
@@ -2045,37 +1757,39 @@ window.__ModuleLoader__.load({
             }, dict.refresh),
           ),
 
-          storage
-            ? h('div', { className: 'dsc-cards' },
-              h('button', {
-                type: 'button',
-                className: 'dsc-card',
-                onClick: () => { setFilter('all'); setSortBy('size') },
-              },
-                h('div', { className: 'dsc-card-label' }, dict.cardTotalSpace),
-                h('div', { className: 'dsc-card-value' }, formatBytes(storage.totalBytes)),
-                h('div', { className: 'dsc-card-sub' }, dict.cardSessionsSub(storage.topLevelCount, storage.subagentCount)),
-              ),
-              h('button', {
-                type: 'button',
-                className: 'dsc-card',
-                onClick: () => { setFilter('stale'); setSortBy('oldest') },
-              },
-                h('div', { className: 'dsc-card-label' }, dict.cardStale(settings.staleDays)),
-                h('div', { className: 'dsc-card-value' }, String(storage.staleCount)),
-                h('div', { className: 'dsc-card-sub' }, dict.cardStaleHint),
-              ),
-              h('button', {
-                type: 'button',
-                className: 'dsc-card',
-                onClick: () => setFilter(storage.emptyCount > 0 ? 'empty' : 'archived'),
-              },
-                h('div', { className: 'dsc-card-label' }, dict.cardEmptyArchive),
-                h('div', { className: 'dsc-card-value' }, `${storage.emptyCount} / ${storage.archivedCount}`),
-                h('div', { className: 'dsc-card-sub' }, dict.cardEmptyArchiveSub(storage.emptyCount, storage.archivedCount)),
-              ),
-            )
-            : null,
+          recovery.length > 0 && h('div', { className: 'dsc-modal-warn' },
+            h('strong', null, text('有未完成的回收操作', 'Incomplete transfers')),
+            recovery.map(it => h('div', { className: 'dsc-report', key: it.id },
+              h('div', null, it.title || it.sessionId), h('div', null, it.error),
+              h('div', null, it.stagedPath),
+              h('button', { className: 'dsc-btn', disabled: Boolean(restoring), onClick: () => restore(it.id) }, text('恢复到原位置', 'Restore original'))))),
+          storage && h(Fragment, null,
+            h('section', { 'aria-label': dict.cardTotalSpace },
+              h('strong', { className: 'dsc-card-value' }, formatBytes(storage.totalBytes)),
+              h('span', { className: 'dsc-modal-muted' }, ` · ${dict.cardSessionsSub(storage.topLevelCount, storage.subagentCount)}`),
+              h('div', { className: 'dsc-stack', 'aria-hidden': true }, breakdown.map(it => h('div', { key: it.label,
+                style: { width: `${100 * it.bytes / (storage.totalBytes || 1)}%`, background: it.color } }))),
+              h('div', { className: 'dsc-legend' }, breakdown.map(it => h('span', { key: it.label },
+                h('i', { style: { background: it.color } }), `${it.label} ${formatBytes(it.bytes)}`))),
+              pending > 0 && h('p', { className: 'dsc-intro' }, text(`还有 ${pending} 条待检查是否空白`, `Checking ${pending} more small sessions`))),
+            h('div', { className: 'dsc-cards' }, filterPills.slice(1).map(({ id, label }) =>
+              h('button', { key: id, type: 'button', className: 'dsc-card', onClick: () => {
+                setFilter(id); setWorkspaceKey('all'); setSearch(''); setSortBy(id === 'stale' ? 'oldest' : 'size')
+              } }, h('div', { className: 'dsc-card-label' }, label),
+              h('div', { className: 'dsc-card-value' }, String(summaries[id][0])),
+              h('div', { className: 'dsc-card-sub' }, formatBytes(summaries[id][1])))))),
+          globalState.jobs.length > 0 && h('details', { className: 'dsc-prefs' },
+            h('summary', { className: 'dsc-prefs-title' }, text('最近清理记录', 'Recent cleanup jobs'), ` · ${globalState.jobs.length}`),
+            globalState.jobs.map(job => h('div', { key: job.id, className: 'dsc-report' },
+              h('div', { className: 'dsc-modal-muted' }, [job.label, new Date(job.createdAt).toLocaleString()].filter(Boolean).join(' · ')),
+              activeJob(job) ? h(JobProgress, { job, compact: true }) : h('div', null, job.status === 'cancelled' ? text('已取消 · ', 'Cancelled · ') : '', jobSummary(job)),
+              job.error && h('div', { className: 'dsc-modal-warn' }, job.error),
+              (job.failed.length > 0 || job.skipped?.length > 0) && h('details', null,
+                h('summary', null, text('查看原因', 'Reasons')),
+                [...job.failed, ...(job.skipped || [])].map(it => h('div', { key: it.sessionId }, `${it.sessionId} · ${it.message}`))),
+              !activeJob(job) && job.failed.length > 0 && h('button', { type: 'button', className: 'dsc-btn',
+                onClick: () => requestDelete(job.failed.map(it => it.sessionId), { mode: job.mode, includeSubagents: false, forceConfirm: true }) },
+              text('重新预览失败项', 'Preview failed items again'))))),
 
           h('div', { className: 'dsc-toolbar' },
             h('div', { className: 'dsc-pills' },
@@ -2087,6 +1801,9 @@ window.__ModuleLoader__.load({
               }, p.label)),
             ),
             h('div', { className: 'dsc-controls' },
+              h('select', { className: 'dsc-select', 'aria-label': text('大体积阈值', 'Large session threshold'),
+                value: largeMB, onChange: ev => { setLargeMB(Number(ev.target.value)); setFilter('large') } },
+                [1, 10, 50, 100, 500].map(n => h('option', { key: n, value: n }, `≥ ${n} MB`))),
               h('input', {
                 type: 'search',
                 className: 'dsc-input',
@@ -2117,15 +1834,19 @@ window.__ModuleLoader__.load({
             ),
           ),
 
+          h('div', { className: 'dsc-modal-muted' }, text(`全选跳过置顶、运行中、已归档、定时任务及各工作区最近 ${settings.keepRecent ?? 3} 条会话。`, `Select all skips pinned, busy, archived, scheduled and the latest ${settings.keepRecent ?? 3} per workspace.`)),
+          hidden > 0 && h('div', { className: 'dsc-modal-warn' },
+            text(`已选 ${pickedList.ids.length} 条，${hidden} 条不在当前结果中。`, `${hidden} of ${pickedList.ids.length} selected sessions are outside this filter. `),
+            h('button', { className: 'dsc-btn', onClick: () => setPicked(new Set(pickedList.ids.filter(id => visibleIds.has(id)))) }, text('仅保留当前结果', 'Keep matching only'))),
           h('div', { className: 'dsc-bulk-bar' },
             h('label', { className: 'dsc-modal-check' },
               h('input', {
                 type: 'checkbox',
                 checked: allVisiblePicked,
-                disabled: visibleItems.length === 0,
+                disabled: eligible.length === 0 || loading,
                 onChange: toggleAllVisible,
               }),
-              h('span', null, dict.selectAllVisible(visibleItems.length)),
+              h('span', null, dict.selectAllVisible(eligible.length, pageCount > 1)),
             ),
             h('div', { className: 'dsc-footer-actions' },
               pickedList.ids.length > 0
@@ -2138,36 +1859,42 @@ window.__ModuleLoader__.load({
               h('button', {
                 type: 'button',
                 className: 'dsc-btn dsc-danger-btn',
-                disabled: pickedList.ids.length === 0,
+                disabled: loading || pickedList.ids.length === 0 || hidden > 0,
                 onClick: () => requestDelete(pickedList.ids, { forceConfirm: true }),
               }, pickedList.ids.length > 0
-                ? dict.deleteSelected(pickedList.ids.length, formatBytes(pickedList.bytes))
+                ? dict.deleteSelected(pickedList.ids.length, formatBytes(pickedList.bytes), settings.deleteMode === 'permanent')
                 : dict.delete),
             ),
           ),
 
           error ? h('div', { className: 'dsc-modal-warn' }, error) : null,
 
-          h('div', { className: 'dsc-list' },
+          pageCount > 1 && h('div', { className: 'dsc-controls' },
+            h('button', { className: 'dsc-btn', disabled: currentPage === 0, onClick: () => setPage(currentPage - 1) }, text('上一页', 'Previous')),
+            `${currentPage + 1} / ${pageCount}`,
+            h('button', { className: 'dsc-btn', disabled: currentPage + 1 >= pageCount, onClick: () => setPage(currentPage + 1) }, text('下一页', 'Next'))),
+          h('div', { key: currentPage, className: 'dsc-list' },
             loading
               ? h('div', { className: 'dsc-empty' }, dict.loading)
               : visibleItems.length === 0
                 ? h('div', { className: 'dsc-empty' }, dict.emptyList)
-                : visibleItems.map((item) => {
-                  const displayBytes = settings.deleteSubagents
-                    ? (item.totalSizeBytes ?? item.sizeBytes ?? 0)
-                    : (item.sizeBytes ?? 0)
+                : visibleItems.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map((item) => {
+                  const displayBytes = cleanupBytes(item, settings)
                   return h('div', { key: item.sessionId, className: 'dsc-row' },
                     h('input', {
                       type: 'checkbox',
                       checked: picked.has(item.sessionId),
-                      onChange: () => toggleRow(item.sessionId),
+                      'aria-label': item.title || item.sessionId,
+                      disabled: item.hasSchedule || !item.canDeleteOnDisk,
+                      onChange: ev => toggleRow(item.sessionId, ev.nativeEvent?.shiftKey),
                     }),
                     h('div', { className: 'dsc-row-main' },
                       h('div', { className: 'dsc-row-title-line' },
-                        h('span', { className: 'dsc-row-title', title: item.title || item.sessionId },
+                        h('span', { className: 'dsc-row-title', title: item.sessionId },
                           item.title || dict.untitled,
                         ),
+                        item.pinned && h('span', { className: 'dsc-badge' }, text('置顶', 'Pinned')),
+                        item.hasSchedule && h('span', { className: 'dsc-badge' }, text('定时', 'Scheduled')),
                         item.isRunning ? h('span', { className: 'dsc-badge dsc-badge-warn' }, dict.badgeRunning) : null,
                         item.isEmpty ? h('span', { className: 'dsc-badge' }, dict.badgeEmpty) : null,
                         item.archived ? h('span', { className: 'dsc-badge' }, dict.badgeArchived) : null,
@@ -2177,14 +1904,13 @@ window.__ModuleLoader__.load({
                         h('span', null, item.workspaceTitle || dict.workspaceUngrouped),
                         h('span', null, '·'),
                         h('span', null, formatRelativeTime(item.lastActiveMs, dict)),
-                        h('span', null, '·'),
-                        h('span', null, item.sessionId.slice(0, 12)),
+
                       ),
                     ),
                     h('span', { className: 'dsc-row-size' }, formatBytes(displayBytes)),
                     h('button', {
                       type: 'button',
-                      className: 'dsc-btn dsc-danger-btn',
+                      className: 'dsc-btn', disabled: item.hasSchedule || !item.canDeleteOnDisk,
                       onClick: (ev) => requestDelete([item.sessionId], {
                         forceConfirm: ev.shiftKey,
                         fallbackTitles: item.title ? { [item.sessionId]: item.title } : {},
@@ -2194,8 +1920,11 @@ window.__ModuleLoader__.load({
                 }),
           ),
 
-          h('div', { className: 'dsc-prefs' },
-            h('h3', { className: 'dsc-prefs-title' }, dict.prefsHeading),
+          h('details', { className: 'dsc-prefs' },
+            h('summary', { className: 'dsc-prefs-title' }, dict.prefsHeading),
+            h('label', { className: 'dsc-pref-row' }, text('每个工作区保留最近会话', 'Keep most recent per workspace'),
+              h('select', { className: 'dsc-select', value: settings.keepRecent ?? 3, onChange: ev => saveSettings({ keepRecent: Number(ev.target.value) }) },
+                [...new Set([0, 1, 3, 5, 10, settings.keepRecent ?? 3])].map(n => h('option', { key: n, value: n }, n)))),
 
             h('div', { className: 'dsc-pref-row' },
               h('div', null,
@@ -2511,6 +2240,7 @@ window.__ModuleLoader__.load({
           clearTimeout(customDaysTimer)
           customDaysTimer = null
         }
+        previewSeq++
         stopJobPolling()
         trackedJobs.clear()
       }, `${PLUGIN_ID}: timers`)
@@ -2526,6 +2256,7 @@ window.__ModuleLoader__.load({
       // Overlay Modal + Toast.
       try {
         slots.inject('shell.overlay', () => slots.register({ name: 'shell.overlay', id: 'session-sweep.overlay' }, ConfirmOverlay))
+        slots.inject('shell.overlay', () => slots.register({ name: 'shell.overlay', id: 'session-sweep.progress' }, CleanupProgress))
       } catch (error) {
         reportStatus({ lastError: `shell.overlay: ${error?.message || error}` })
         try { console.warn('[dsh-session-sweep] shell.overlay slot failed:', error) } catch { /* ignore */ }

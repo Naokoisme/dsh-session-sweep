@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  buildSubagentChildrenMap,
   collectDescendantSubagents,
   extractTitle,
   isEmptySessionEvents,
@@ -36,6 +37,16 @@ test('collectDescendantSubagents is cycle-safe', () => {
   ]
   const result = collectDescendantSubagents(['a'], entries)
   assert.deepEqual(result, ['b'])
+})
+
+test('reusable index has no 500-child cutoff and excludes independent side conversations', () => {
+  const entries = Array.from({ length: 620 }, (_, i) => ({ id: `s${i}`, origin: 'subagent', parentSession: 'p' }))
+  entries.push({ id: 'side', origin: 'side', delegationDepth: 1, parentSession: 'p' })
+  const index = buildSubagentChildrenMap(entries)
+  const result = collectDescendantSubagents(['p'], index)
+  assert.equal(result.length, 620)
+  assert.deepEqual(result, collectDescendantSubagents(['p'], entries))
+  assert.ok(!result.includes('side'))
 })
 
 test('isEmptySessionEvents is conservative and preserves any substantive conversation', () => {

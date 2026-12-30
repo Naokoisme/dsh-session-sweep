@@ -13,7 +13,7 @@
  *      (`session.jsonl[.zstd]` or `session.vN.jsonl[.zstd]`) before deletion is allowed.
  */
 
-import { lstat, readdir, realpath, stat } from 'node:fs/promises'
+import { lstat, readdir, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
 const GENERATION_LOG_RE = /^session(?:\.v(\d+))?\.jsonl(?:\.zst(?:d)?)?$/
@@ -175,7 +175,7 @@ export async function verifySessionDir(root, sessionId, candidateDir) {
     const full = join(absDir, entry.name)
     let fileStat
     try {
-      fileStat = await stat(full)
+      fileStat = await lstat(full)
     } catch {
       continue
     }

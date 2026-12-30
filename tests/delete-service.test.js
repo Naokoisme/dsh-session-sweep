@@ -194,7 +194,7 @@ async function setupFixture() {
     },
     async parallel(event, payload) {
       if (event === 'workspace/session-stop') {
-        runningIds.delete(payload.sessionId)
+        for (const id of payload.sessionIds) runningIds.delete(id)
       }
     },
     effect(fn) {
@@ -232,6 +232,7 @@ async function setupFixture() {
     configStore,
     addSession,
     busyWriteIds,
+    pinnedSet, archivedSet, runningIds, sessionEvents, sessionsMeta,
     recycledPaths,
     detachedCalls,
     unarchivedCalls,
@@ -267,7 +268,8 @@ test('delete-service cascades subagents, preserves forks & project files, cleans
     assert.equal(res.ok, true)
     assert.deepEqual(res.deleted, ['parent-1'])
     assert.deepEqual(res.deletedSubagents, ['sub-1'])
-    assert.ok(res.freedBytes > 0)
+    assert.equal(res.freedBytes, 0)
+    assert.ok(res.recycledBytes > 0)
 
     // Parent and subagent are removed from disk; fork and real project file are untouched!
     await assert.rejects(() => access(parent.dir))
@@ -551,6 +553,7 @@ test('client.js loads cleanly without @deepseek-ai imports and registers 0.2.2 c
   assert.ok(registeredSlots.includes('settings.section.icon:session-sweep'))
   assert.ok(registeredSlots.includes('sidebar.footer.action:session-sweep.batch-bar'))
   assert.ok(registeredSlots.includes('shell.overlay:session-sweep.overlay'))
+  assert.ok(registeredSlots.includes('shell.overlay:session-sweep.progress'))
   assert.ok(registeredSlots.includes('settings.section:session-sweep'))
   for (const d of disposers) d()
 })
@@ -561,6 +564,7 @@ test('client.js preserves store.settings across consecutive single and multi-sel
   const slotComponents = new Map()
   const menuProviders = new Map()
   const apiCalls = []
+  const prefs = { deleteMode: 'recycle', confirmBeforeDelete: true, deleteSubagents: true, staleDays: 30 }
 
   const h = (type, props, ...children) => ({ type, props: props || {}, children: children.flat() })
   const findNode = (node, pred) => {
@@ -588,18 +592,20 @@ test('client.js preserves store.settings across consecutive single and multi-sel
           ok: true,
           json: async () => ({
             ok: true,
-            settings: { deleteMode: 'recycle', confirmBeforeDelete: true, deleteSubagents: true, staleDays: 30 },
+            settings: prefs,
             platform: 'win32',
           }),
         }
       }
       if (url.endsWith('/preview')) {
         const ids = body?.sessionIds || []
+        if (ids[0] === 'err' || body.includeSubagents === false) throw new Error('preview failed')
         return {
           ok: true,
           json: async () => ({
             ok: true,
             plan: {
+              planId: `preview-${ids[0]}`,
               mode: body?.mode || 'recycle',
               includeSubagents: body?.includeSubagents !== false,
               targets: ids.map((id) => ({ sessionId: id, title: `Title-${id}`, sizeBytes: 128 })),
@@ -613,7 +619,7 @@ test('client.js preserves store.settings across consecutive single and multi-sel
         }
       }
       if (url.endsWith('/jobs') && (opts?.method || 'GET') === 'POST') {
-        const deleted = body?.sessionIds || (body?.sessionId ? [body.sessionId] : [])
+        const deleted = [body.planId.replace('preview-', '')]
         return {
           ok: true,
           status: 202,
@@ -710,6 +716,22 @@ test('client.js preserves store.settings across consecutive single and multi-sel
   const deleteMenu = menuProviders.get('dsh-session-sweep.delete')
   const multiMenu = menuProviders.get('dsh-session-sweep.multi-select')
 
+  const confirm = () => findNode(ConfirmOverlay(), n => n.props?.className?.includes('dsc-danger-btn'))
+  deleteMenu.resolve({ sessionId: 'err' })[0].run()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(confirm().props.disabled, true)
+  confirm().props.onClick()
+  assert.ok(findNode(ConfirmOverlay(), n => n.type === 'button' && n.children.includes('重新扫描')))
+  deleteMenu.resolve({ sessionId: 'toggle' })[0].run()
+  await new Promise(resolve => setImmediate(resolve))
+  const stale = confirm()
+  findNode(ConfirmOverlay(), n => n.props?.type === 'checkbox').props.onChange({ target: { checked: false } })
+  assert.equal(confirm().props.disabled, true)
+  await new Promise(resolve => setImmediate(resolve))
+  stale.props.onClick()
+  assert.equal(confirm().props.disabled, true)
+  assert.ok(!apiCalls.some(c => c.url.endsWith('/jobs') && c.method === 'POST'))
+
   // 1st delete: open modal -> confirm -> modal closes immediately & background job is enqueued.
   deleteMenu.resolve({ sessionId: 'sess-1', displayTitle: 'One' })[0].run()
   await new Promise((r) => setTimeout(r, 10))
@@ -721,7 +743,7 @@ test('client.js preserves store.settings across consecutive single and multi-sel
   const afterClickOverlay = ConfirmOverlay()
   assert.equal(findNode(afterClickOverlay, (n) => n.props?.role === 'dialog'), null, 'modal must close immediately on confirm')
   await new Promise((r) => setTimeout(r, 15))
-  assert.ok(apiCalls.some((c) => c.url.endsWith('/jobs') && c.method === 'POST' && Array.isArray(c.body?.sessionIds) && c.body.sessionIds[0] === 'sess-1'))
+  assert.ok(apiCalls.some(c => c.url.endsWith('/jobs') && c.method === 'POST' && c.body?.planId === 'preview-sess-1' && c.body.confirmedCount === 1))
 
   // 2nd consecutive single delete: store.settings must still be intact and modal must open!
   deleteMenu.resolve({ sessionId: 'sess-2', displayTitle: 'Two' })[0].run()
@@ -742,6 +764,21 @@ test('client.js preserves store.settings across consecutive single and multi-sel
   const modal3 = ConfirmOverlay()
   const confirmBtn3 = findNode(modal3, (n) => n.type === 'button' && String(n.props.className || '').includes('dsc-danger-btn'))
   assert.ok(confirmBtn3, 'multi-select delete modal after prior delete must open cleanly')
+
+  prefs.deleteMode = 'permanent'
+  prefs.confirmBeforeDelete = false
+  deleteMenu.resolve({ sessionId: 'permanent' })[0].run()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(confirm().props.disabled, true, 'cannot skip permanent confirmation')
+  const quantity = () => findNode(ConfirmOverlay(), n => n.props?.inputMode === 'numeric')
+  quantity().props.onChange({ target: { value: '2' } })
+  assert.equal(confirm().props.disabled, true)
+  quantity().props.onChange({ target: { value: '1' } })
+  const permanent = confirm()
+  assert.equal(permanent.props.disabled, false)
+  permanent.props.onClick()
+  permanent.props.onClick()
+  assert.equal(apiCalls.filter(c => c.body?.planId === 'preview-permanent').length, 1)
 
   // No client error should have been reported.
   const errorReports = apiCalls.filter((c) => c.url.endsWith('/client-status') && c.body?.lastError)
@@ -988,6 +1025,7 @@ test('workspace & ungrouped time-range preview respects explicit sessionIds, age
     await fx.addSession({ id: 'ug-recent-1', cwd: null, title: 'UG Recent', createdAt: new Date(recentMs).toISOString(), mtimeMs: recentMs })
 
     // 1. Ungrouped, older than 3 days, default skipPinned=true
+    await fx.configStore.update({ keepRecent: 0 })
     const ugPlan = await fx.service.previewWorkspaceDelete({
       ungrouped: true,
       olderThanDays: 3,
@@ -1062,6 +1100,7 @@ test('background silent job queue returns HTTP 202 immediately and executes sing
       dshHome: fx.dshHome,
       configStore: fx.configStore,
       trashDriver: slowTrashDriver,
+      undoMs: 0,
     })
 
     const s1 = await fx.addSession({ id: 'bg-single-1', title: 'Single', createdAt: new Date(recentMs).toISOString(), mtimeMs: recentMs })
@@ -1071,12 +1110,11 @@ test('background silent job queue returns HTTP 202 immediately and executes sing
     const ugNew = await fx.addSession({ id: 'bg-ug-new', cwd: null, title: 'UG New', createdAt: new Date(recentMs).toISOString(), mtimeMs: recentMs })
 
     // Enqueue single-session job + workspace age job back-to-back.
+    const single = await bgService.previewDelete(['bg-single-1'])
+    const workspace = await bgService.previewWorkspaceDelete({ ungrouped: true, olderThanDays: 3, skipPinned: true, keepRecent: 0, nowMs })
     const t0 = Date.now()
-    const job1 = await bgService.enqueueDeleteJob({ sessionIds: ['bg-single-1'], mode: 'recycle' })
-    const job2 = await bgService.enqueueDeleteJob({
-      workspaceFilter: { ungrouped: true, olderThanDays: 3, skipPinned: true, nowMs },
-      mode: 'recycle',
-    })
+    const job1 = await bgService.enqueueDeleteJob(confirmPlan(single))
+    const job2 = await bgService.enqueueDeleteJob(confirmPlan(workspace))
     const enqueueElapsed = Date.now() - t0
     assert.equal(job1.status, 'queued')
     assert.equal(job2.status, 'queued')
@@ -1097,7 +1135,8 @@ test('background silent job queue returns HTTP 202 immediately and executes sing
     assert.deepEqual(done2.deleted, ['bg-ug-old'])
     assert.deepEqual(done2.deletedSubagents, ['bg-ug-sub'])
     assert.deepEqual(done2.skippedRunning, ['bg-ug-running'])
-    assert.ok(done2.freedBytes > 0)
+    assert.equal(done2.freedBytes, 0)
+    assert.ok(done2.recycledBytes > 0)
 
     // Old targets gone, recent & running sessions untouched!
     await assert.rejects(() => access(s1.dir))
@@ -1129,17 +1168,20 @@ test('background silent job queue returns HTTP 202 immediately and executes sing
 
     const previewRes = await invoke('/preview-workspace', {
       method: 'POST',
-      body: { workspaceFilter: { ungrouped: true, olderThanDays: 3, nowMs } },
+      body: { workspaceFilter: { ungrouped: true, olderThanDays: 3, keepRecent: 0, nowMs } },
     })
     assert.equal(previewRes.status, 200)
     assert.equal(previewRes.json.ok, true)
     assert.equal(previewRes.json.plan.skippedRunningCount, 1)
 
     await fx.addSession({ id: 'http-job-1', cwd: null, title: 'HTTP Job', createdAt: new Date(oldMs).toISOString(), mtimeMs: oldMs })
-    const postJob = await invoke('/jobs', {
+    const unsafe = await invoke('/jobs', {
       method: 'POST',
       body: { sessionIds: ['http-job-1'], mode: 'permanent' },
     })
+    assert.equal(unsafe.status, 409)
+    const plan = await invoke('/preview', { method: 'POST', body: { sessionIds: ['http-job-1'], mode: 'permanent' } })
+    const postJob = await invoke('/jobs', { method: 'POST', body: confirmPlan(plan.json.plan) })
     assert.equal(postJob.status, 202)
     assert.equal(postJob.json.accepted, true)
     assert.equal(postJob.json.job.status, 'queued')
@@ -1165,7 +1207,180 @@ test('background silent job queue returns HTTP 202 immediately and executes sing
   }
 })
 
-test('client.js registers workspace & ungrouped right-click menus and runs non-blocking background cleanup', async () => {
+function confirmPlan(plan) {
+  return { planId: plan.planId, confirmed: true, confirmedCount: plan.totalSessions, stopRunning: plan.hasRunning }
+}
+
+test('plan is single-use, cannot expand to new roots or descendants, rechecks protected groups', async t => {
+  const fx = await setupFixture()
+  t.after(fx.cleanup)
+  const service = createDeleteService({ ...fx, trashDriver: createTrashDriver({ dshHome: fx.dshHome }), undoMs: 0 })
+  for (const id of ['A', 'B', 'C']) await fx.addSession({ id, pinned: id === 'B' })
+  await fx.addSession({ id: 'c1', origin: 'subagent', parentSession: 'C' })
+  const plan = await service.previewWorkspaceDelete({ workspaceId: 'ws-1', olderThanDays: 0, keepRecent: 0 }, { mode: 'permanent' })
+  assert.equal(plan.totalSessions, 3)
+  fx.pinnedSet.delete('B')
+  fx.pinnedSet.add('C')
+  await fx.addSession({ id: 'a2', origin: 'subagent', parentSession: 'A' })
+  await fx.addSession({ id: 'D' })
+  const spec = confirmPlan(plan)
+  await assert.rejects(service.enqueueDeleteJob({ ...spec, confirmedCount: 99 }), { code: 'CONFIRMATION_MISMATCH' })
+  await assert.rejects(service.enqueueDeleteJob({ ...spec, sessionIds: ['B'] }), { code: 'CONFIRMATION_MISMATCH' })
+  plan.targets.push({ sessionId: 'D' })
+  const job = await service.enqueueDeleteJob(spec)
+  await assert.rejects(service.enqueueDeleteJob(spec), { code: 'PREVIEW_REQUIRED' })
+  await service.waitForAllJobs()
+  assert.deepEqual(service.getJob(job.id).deleted, ['A'])
+  assert.equal(service.getJob(job.id).skipped.length, 2)
+  for (const id of ['B', 'C', 'D', 'a2', 'c1']) assert.ok(await fx.ctx.sessionPersistence.stat(id))
+})
+
+test('recycle can be undone before any I/O, status is bounded to tracked jobs', async t => {
+  const fx = await setupFixture()
+  t.after(fx.cleanup)
+  const { logPath } = await fx.addSession({ id: 'undo' })
+  const plan = await fx.service.previewDelete(['undo'])
+  const job = await fx.service.enqueueDeleteJob(confirmPlan(plan))
+  assert.ok(job.undoUntil > Date.now())
+  assert.equal(fx.service.listJobs([]).jobs.length, 0)
+  assert.equal(fx.service.cancelJob(job.id).status, 'cancelled')
+  await fx.service.waitForAllJobs()
+  await access(logPath)
+  assert.deepEqual(fx.recycledPaths, [])
+})
+
+test('workspace dialog reuses one scan, protects recent and archived; checks activity and revisions again', async t => {
+  const fx = await setupFixture()
+  t.after(fx.cleanup)
+  const sp = fx.ctx.sessionPersistence
+  const list = sp.list
+  let calls = 0
+  sp.list = async () => { calls++; return list() }
+  const options = { mode: 'permanent' }
+  const filter = { workspaceId: 'ws-1', olderThanDays: 0 }
+  for (let i = 0; i < 6; i++) await fx.addSession({ id: `r${i}`, archived: i === 0, mtimeMs: Date.now() - (6 - i) * 86400000, createdAt: '2021-01-01' })
+  await assert.rejects(fx.service.previewWorkspaceDelete({ ...filter, olderThanDays: '' }), { code: 'INVALID_AGE_DAYS' })
+  const first = await fx.service.previewWorkspaceDelete(filter, options)
+  assert.deepEqual(first.targets.map(it => it.sessionId), ['r1', 'r2'])
+  assert.equal(first.skippedArchivedCount, 1)
+  assert.equal(first.skippedRecentCount, 3)
+  const second = await fx.service.previewWorkspaceDelete({ ...filter, keepRecent: 0, includeArchived: true }, { ...options, scanId: first.scanId })
+  assert.equal(second.totalSessions, 6)
+  fx.sessionsMeta.get('r1').revision = 'new'
+  fx.runningIds.add('r2')
+  const job = await fx.service.enqueueDeleteJob(confirmPlan(first))
+  await fx.service.waitForAllJobs()
+  assert.equal(fx.service.getJob(job.id).skipped.length, 2)
+  assert.ok(await sp.stat('r1') && await sp.stat('r2'))
+  assert.equal(calls, 1)
+})
+
+test('a changed legacy parent protects its children even without a revision or a new mtime', async t => {
+  const fx = await setupFixture()
+  t.after(fx.cleanup)
+  const { logPath } = await fx.addSession({ id: 'legacy-parent', mtimeMs: 1700000000000 })
+  const child = await fx.addSession({ id: 'legacy-child', origin: 'subagent', parentSession: 'legacy-parent' })
+  delete fx.sessionsMeta.get('legacy-parent').revision
+  const plan = await fx.service.previewDelete(['legacy-parent'], { mode: 'permanent' })
+  assert.equal(plan.totalSessions, 2)
+  await writeFile(logPath, 'new conversation')
+  const oldTime = new Date(plan.targets[0].logTime)
+  await utimes(logPath, oldTime, oldTime)
+  const job = await fx.service.enqueueDeleteJob(confirmPlan(plan))
+  await fx.service.waitForAllJobs()
+  const result = fx.service.getJob(job.id)
+  assert.deepEqual(result.deletedSubagents, [])
+  assert.equal(result.skipped.length, 2)
+  assert.equal(await readFile(logPath, 'utf8'), 'new conversation')
+  await access(child.logPath)
+  assert.deepEqual(fx.detachedCalls, [])
+})
+
+test('reservation refusal does not fall back to an unlocked delete; releases on failed recycle', async t => {
+  const fx = await setupFixture()
+  t.after(fx.cleanup)
+  const { logPath } = await fx.addSession({ id: 'held', withCache: false })
+  const sp = fx.ctx.sessionPersistence
+  sp.reserveDeletion = async () => { throw Object.assign(new Error('provider refused'), { code: 'UNSUPPORTED' }) }
+  assert.equal((await fx.service.deleteSessions(['held'])).ok, false)
+  assert.deepEqual(fx.recycledPaths, [])
+  let releases = 0
+  sp.reserveDeletion = async () => ({ release: async () => { releases++ } })
+  fx.setFailNextRecycle(true)
+  assert.equal((await fx.service.deleteSessions(['held'])).ok, false)
+  assert.equal(releases, 1)
+  await access(logPath)
+})
+
+test('driver false success rolls back, occupied original retains recoverable log across restart', async t => {
+  const fx = await setupFixture()
+  t.after(fx.cleanup)
+  const { dir, logPath } = await fx.addSession({ id: 'receipt', title: 'Original', withCache: false })
+  let conflict = false
+  const driver = { async disposePaths() {
+    if (conflict) { await mkdir(dir); await writeFile(join(dir, 'keep'), 'unrelated'); throw new Error('test failure') }
+  } }
+  const service = createDeleteService({ ...fx, trashDriver: driver })
+  assert.equal((await service.deleteSessions(['receipt'])).ok, false)
+  await access(logPath)
+  conflict = true
+  assert.equal((await service.deleteSessions(['receipt'])).ok, false)
+  const restarted = createDeleteService({ ...fx, trashDriver: driver })
+  const [item] = await restarted.listRecovery()
+  assert.equal(item.title, 'Original')
+  assert.match(item.error, /test failure/)
+  await assert.rejects(restarted.restoreSession(item.id))
+  assert.equal(await readFile(join(dir, 'keep'), 'utf8'), 'unrelated')
+  await access(join(item.stagedPath, 'session.v3.jsonl.zstd'))
+  await rm(dir, { recursive: true })
+  await restarted.restoreSession(item.id)
+  await access(logPath)
+  assert.deepEqual(await restarted.listRecovery(), [])
+})
+
+test('60 tiny logs consume a 40 + 20 read budget without caching unknowns', async t => {
+  const fx = await setupFixture()
+  t.after(fx.cleanup)
+  for (let i = 0; i < 60; i++) await fx.addSession({ id: `tiny-${i}`, events: [{ type: 'session' }], withCache: false })
+  const sp = fx.ctx.sessionPersistence
+  const open = sp.open
+  let reads = 0
+  sp.open = (...args) => { reads++; return open(...args) }
+  const first = await fx.service.listInventory()
+  assert.equal(first.storage.emptyCount, 40)
+  assert.equal(first.emptyPendingCount, 20)
+  assert.equal(reads, 40)
+  assert.equal((await fx.service.listInventory()).storage.emptyCount, 60)
+  assert.equal((await fx.service.listInventory()).emptyPendingCount, 0)
+  assert.equal(reads, 60)
+})
+
+test('native single-ID lock, stop array, permanent deletion event and schedule protection', async t => {
+  const fx = await setupFixture()
+  t.after(fx.cleanup)
+  const { dir } = await fx.addSession({ id: 'native' })
+  await fx.addSession({ id: 'schedule' })
+  const get = fx.ctx.get
+  fx.ctx.get = name => name === 'schedule' ? { catalog: async () => [{ status: 'paused', target: { sessionId: 'schedule' } }] } : get(name)
+  const calls = []
+  let running = true
+  fx.ctx.waterfall = async (_, { sessionId }) => running && sessionId === 'native' ? [{ kind: 'job' }] : []
+  fx.ctx.parallel = async (name, { sessionIds }) => {
+    assert.deepEqual(sessionIds, ['native'])
+    calls.push(name)
+    running = false
+  }
+  fx.ctx.sessionPersistence.reserveDeletion = async id => {
+    assert.equal(id, 'native')
+    calls.push('reserve')
+    return { async delete() { calls.push('delete'); await rm(dir, { recursive: true }) }, async release() { calls.push('release') } }
+  }
+  assert.equal((await fx.service.previewDelete(['schedule'])).skippedScheduledCount, 1)
+  assert.equal((await fx.service.deleteSessions(['native'], { mode: 'permanent', stopRunning: true })).ok, true)
+  assert.deepEqual(calls, ['workspace/session-stop', 'reserve', 'delete', 'workspace/session-deleted'])
+})
+
+test('client.js workspace menus, preview races, job reconnection and undo after a lost response', async t => {
   const source = await readFile(new URL('../client.js', import.meta.url), 'utf8')
   let loaded = null
   const slotComponents = new Map()
@@ -1174,7 +1389,10 @@ test('client.js registers workspace & ungrouped right-click menus and runs non-b
   const apiCalls = []
   const removedSidebarIds = []
   let refreshCount = 0
-  let confirmSetting = true
+  const confirmSetting = false // Workspace cleanup must never bypass confirmation.
+  let releasePreview
+  let loseResponse = false
+  let mountEffect = null
 
   const h = (type, props, ...children) => ({ type, props: props || {}, children: children.flat() })
   const findNode = (node, pred) => {
@@ -1240,11 +1458,13 @@ test('client.js registers workspace & ungrouped right-click menus and runs non-b
         }
       }
       if (url.endsWith('/preview-workspace')) {
+        if (body.workspaceFilter.olderThanDays === 7) await new Promise(resolve => { releasePreview = resolve })
         return {
           ok: true,
           json: async () => ({
             ok: true,
             plan: {
+              planId: 'workspace-3d',
               mode: 'recycle',
               includeSubagents: true,
               olderThanDays: body?.workspaceFilter?.olderThanDays ?? 3,
@@ -1264,6 +1484,9 @@ test('client.js registers workspace & ungrouped right-click menus and runs non-b
         const jobId = `job-${pendingJobs.size + 1}`
         const job = {
           id: jobId,
+          label: body.label,
+          createdAt: new Date().toISOString(),
+          totalSteps: 1, completedSteps: 0,
           kind: body?.workspaceFilter ? 'workspace' : 'sessions',
           mode: body?.mode || 'recycle',
           status: 'queued',
@@ -1274,16 +1497,22 @@ test('client.js registers workspace & ungrouped right-click menus and runs non-b
           freedBytes: 0,
         }
         pendingJobs.set(jobId, job)
+        if (loseResponse) throw new Error('lost submission response')
         // Complete asynchronously after 30ms to verify poller catches it cleanly.
         setTimeout(() => {
           job.status = 'completed'
-          job.deleted = body?.workspaceFilter ? ['ug-old-1'] : (body?.sessionIds || [])
-          job.freedBytes = 1024
+          job.deleted = body?.planId === 'workspace-3d' ? ['ug-old-1'] : []
+          job.recycledBytes = 1024
         }, 30)
         return { ok: true, status: 202, json: async () => ({ ok: true, accepted: true, job: { ...job } }) }
       }
-      if (url.endsWith('/jobs') && method === 'GET') {
-        const list = [...pendingJobs.values()].map((j) => ({ ...j }))
+      if (url.endsWith('/jobs/cancel')) {
+        const job = pendingJobs.get(body.jobId)
+        job.status = 'cancelled'
+        return { ok: true, json: async () => ({ ok: true, job: { ...job } }) }
+      }
+      if ((url.endsWith('/jobs') && method === 'GET') || url.endsWith('/jobs/status')) {
+        const list = [...pendingJobs.values()].filter(j => !body || body.jobIds.includes(j.id)).map((j) => ({ ...j }))
         const activeCount = list.filter((j) => j.status === 'queued' || j.status === 'running').length
         return { ok: true, json: async () => ({ ok: true, jobs: list, activeCount }) }
       }
@@ -1304,7 +1533,7 @@ test('client.js registers workspace & ungrouped right-click menus and runs non-b
         createElement: h,
         Fragment: Symbol('Fragment'),
         useCallback: (fn) => fn,
-        useEffect: () => {},
+        useEffect: fn => { mountEffect = fn },
         useMemo: (fn) => fn(),
         useState: (v) => [v, () => {}],
         useSyncExternalStore: (_sub, get) => get(),
@@ -1341,6 +1570,7 @@ test('client.js registers workspace & ungrouped right-click menus and runs non-b
     refresh() { refreshCount += 1 },
   }
   const disposers = []
+  t.after(() => { for (const dispose of disposers) dispose() })
   const mockCtx = {
     slots: slotsApi,
     contextMenus: contextMenusApi,
@@ -1408,6 +1638,20 @@ test('client.js registers workspace & ungrouped right-click menus and runs non-b
   await new Promise((r) => setTimeout(r, 20))
 
   const ConfirmOverlay = slotComponents.get('shell.overlay:session-sweep.overlay')
+  const findConfirm = () => findNode(ConfirmOverlay(), n => n.props?.className?.includes('dsc-danger-btn'))
+  const daysInput = () => findNode(ConfirmOverlay(), n => n.props?.type === 'number')
+  const previousButton = findConfirm()
+  findNode(ConfirmOverlay(), n => n.type === 'button' && n.children.includes('7 天前的会话')).props.onClick()
+  daysInput().props.onChange({ target: { value: '25' } })
+  releasePreview()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(findConfirm().props.disabled, true, 'stale response during debounce must be ignored')
+  daysInput().props.onChange({ target: { value: '' } })
+  previousButton.props.onClick()
+  assert.equal(findConfirm().props.disabled, true, 'empty age invalidates the previous plan')
+  assert.equal(pendingJobs.size, 0)
+  ugItems[0].run()
+  await new Promise(resolve => setImmediate(resolve))
   const modalTree = ConfirmOverlay()
   const confirmBtn = findNode(modalTree, (n) => n.type === 'button' && String(n.props.className || '').includes('dsc-danger-btn'))
   assert.ok(confirmBtn, 'workspace age modal must render confirm button')
@@ -1416,7 +1660,7 @@ test('client.js registers workspace & ungrouped right-click menus and runs non-b
   confirmBtn.props.onClick()
   // Modal must disappear immediately without waiting for background deletion!
   assert.equal(findNode(ConfirmOverlay(), (n) => n.props?.role === 'dialog'), null)
-  assert.ok(removedSidebarIds.includes('ug-old-1'), 'optimistic sidebar removal must run immediately')
+  assert.ok(!removedSidebarIds.includes('ug-old-1'), 'queued jobs must not hide sessions during undo')
 
   // Wait for early poll (220ms) to pick up finished background job and render completion toast.
   await new Promise((r) => setTimeout(r, 320))
@@ -1424,8 +1668,38 @@ test('client.js registers workspace & ungrouped right-click menus and runs non-b
   const toast = findNode(settledOverlay, (n) => n.props?.role === 'status')
   assert.ok(toast, 'completion toast must appear after background job finishes')
   assert.ok(refreshCount >= 1)
-  assert.ok(apiCalls.some((c) => c.url.endsWith('/jobs') && c.method === 'POST' && c.body?.workspaceFilter?.ungrouped === true && c.body?.workspaceFilter?.olderThanDays === 3))
+  assert.ok(removedSidebarIds.includes('ug-old-1'))
+  assert.ok(apiCalls.some(c => c.url.endsWith('/jobs') && c.method === 'POST' && c.body?.planId === 'workspace-3d' && !c.body.workspaceFilter))
 
-  // Clean up timers via disposers so Node test runner exits cleanly.
-  for (const d of disposers) d()
+  // Page remount: restore the undo controls, even with a full history, without
+  // replaying completed jobs or treating a queued session as already removed.
+  const Progress = slotComponents.get('shell.overlay:session-sweep.progress')
+  const restoredJob = { id: 'after-reload', label: '重载前的任务', mode: 'recycle', status: 'queued',
+    undoUntil: Date.now() + 10000, totalSteps: 1, completedSteps: 0, deleted: [], deletedSubagents: [], failed: [] }
+  pendingJobs.set(restoredJob.id, restoredJob)
+  for (let i = 0; i < 30; i++) pendingJobs.set(`history-${i}`, { ...restoredJob, id: `history-${i}`, status: 'completed', deleted: ['historical'] })
+  Progress()
+  t.after(mountEffect())
+  await new Promise(resolve => setImmediate(resolve))
+  const progressRows = () => Progress()?.children.map(child => child.type(child.props)) || []
+  const undoFor = name => progressRows().map(row => findNode(row, n => n.type === 'button' && n.props['aria-label'] === `撤销 · ${name}`)).find(Boolean)
+  assert.ok(undoFor('重载前的任务'))
+  assert.deepEqual(removedSidebarIds, ['ug-old-1'])
+
+  // Accepted by the host, but the POST response was lost. A GET must pick up
+  // this job without another POST. Undo must address only the intended row.
+  loseResponse = true
+  ugItems[0].run()
+  await new Promise(resolve => setImmediate(resolve))
+  await findConfirm().props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(apiCalls.filter(c => c.url.endsWith('/jobs') && c.method === 'POST').length, 2)
+  assert.equal(progressRows().length, 2)
+  assert.ok(undoFor('未分组'))
+  await undoFor('重载前的任务').props.onClick()
+  assert.equal(restoredJob.status, 'cancelled')
+  assert.equal(progressRows().length, 1)
+  await undoFor('未分组').props.onClick()
+  assert.equal(Progress(), null)
+  assert.deepEqual(removedSidebarIds, ['ug-old-1'])
 })

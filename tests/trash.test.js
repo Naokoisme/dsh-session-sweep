@@ -23,8 +23,11 @@ test('config-store persists and sanitizes settings atomically', async () => {
       confirmBeforeDelete: false,
       deleteSubagents: false,
       staleDays: 14,
+      keepRecent: 3,
     })
     assert.deepEqual(await store.read(), updated)
+    assert.equal((await store.update({ keepRecent: 0 })).keepRecent, 0)
+    assert.equal((await store.update({ keepRecent: -1 })).keepRecent, 0)
 
     // Invalid inputs fall back safely.
     const safe = sanitizeSettings({ deleteMode: 'invalid', staleDays: -5 }, updated)

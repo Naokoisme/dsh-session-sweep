@@ -11,6 +11,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   confirmBeforeDelete: true,
   deleteSubagents: true,
   staleDays: 30,
+  keepRecent: 3,
 })
 
 export function sanitizeSettings(raw, fallback = DEFAULT_SETTINGS) {
@@ -34,6 +35,8 @@ export function sanitizeSettings(raw, fallback = DEFAULT_SETTINGS) {
     confirmBeforeDelete,
     deleteSubagents,
     staleDays,
+    keepRecent: Number.isInteger(src.keepRecent) && src.keepRecent >= 0 && src.keepRecent <= 100
+      ? src.keepRecent : fallback.keepRecent,
   }
 }
 
